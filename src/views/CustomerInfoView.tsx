@@ -1078,7 +1078,7 @@ if (!finalOrderId || finalOrderId.trim() === "" || finalOrderId.indexOf("SYNC-")
                     selectColorClass
                   )} 
                 >
-                  <option className="text-text font-normal bg-surface" value="Tidak Urgent">{appLanguage === 'ms' ? 'Tidak Urgent' : 'Tidak Urgent (Not Urgent)'}</option>
+                  <option className="text-text font-normal bg-surface" value="Tidak Urgent">{appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent'}</option>
                   <option className="text-text font-normal bg-surface" value="Semi Urgent">Semi Urgent</option>
                   <option className="text-text font-normal bg-surface" value="Urgent">Urgent</option>
                   <option className="text-text font-normal bg-surface" value="Super Urgent">Super Urgent</option>

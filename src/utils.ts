@@ -879,45 +879,39 @@ export async function smartFetchGoogleScript<T = any>(
 
   const requestUrl = parsedTarget.toString();
 
-  // Strategy 1: Authenticated server-side proxy (bypasses browser CORS reliably & keeps tokens verified)
+  // Strategy 1: Server-side proxy (bypasses browser CORS reliably; attaches Firebase token when signed in)
   let proxyFailureReason = '';
   try {
     const { getFirebaseIdToken } = await import('./firebaseClient');
-    const idToken = await getFirebaseIdToken();
-    if (idToken) {
-      const proxyUrl = `/api/sync-proxy?url=${encodeURIComponent(requestUrl)}`;
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), Math.min(timeoutMs, 50000));
+    const idToken = await getFirebaseIdToken().catch(() => null);
+    const proxyUrl = `/api/sync-proxy?url=${encodeURIComponent(requestUrl)}`;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), Math.min(timeoutMs, 50000));
 
-      try {
-        const resp = await fetch(proxyUrl, {
-          signal: controller.signal,
-          headers: {
-            Authorization: `Bearer ${idToken}`,
-          },
-        });
-        clearTimeout(timeoutId);
+    try {
+      const resp = await fetch(proxyUrl, {
+        signal: controller.signal,
+        headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+      });
+      clearTimeout(timeoutId);
 
-        if (resp.status === 401 || resp.status === 403) {
-          const errData = await resp.json().catch(() => ({}));
-          throw new Error(errData.error || `Proxy authorization failed (${resp.status})`);
-        }
-
-        if (resp.ok) {
-          const text = await resp.text();
-          return parseJsonResponse<T>(text);
-        }
-
-        if (resp.status !== 404) {
-          const errText = await resp.text().catch(() => '');
-          proxyFailureReason = `Proxy HTTP ${resp.status}${errText ? `: ${errText.slice(0, 120)}` : ''}`;
-          throw new Error(proxyFailureReason);
-        }
-      } finally {
-        clearTimeout(timeoutId);
+      if (resp.status === 401 || resp.status === 403) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData.error || `Proxy authorization failed (${resp.status})`);
       }
-    } else {
-      proxyFailureReason = 'Sign in with Google to use the authenticated server proxy.';
+
+      if (resp.ok) {
+        const text = await resp.text();
+        return parseJsonResponse<T>(text);
+      }
+
+      if (resp.status !== 404) {
+        const errText = await resp.text().catch(() => '');
+        proxyFailureReason = `Proxy HTTP ${resp.status}${errText ? `: ${errText.slice(0, 120)}` : ''}`;
+        throw new Error(proxyFailureReason);
+      }
+    } finally {
+      clearTimeout(timeoutId);
     }
   } catch (err: any) {
     if (err?.message?.includes('authorization') || err?.message?.includes('HTTP ')) {
