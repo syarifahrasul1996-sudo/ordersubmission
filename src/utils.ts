@@ -168,6 +168,9 @@ export function parsePhoneAndUsername(input?: any): ParsedPhoneAndUsername {
     return { phone: '', username: '', isPlaceholder: true, raw };
   }
 
+  const isPhone = (value: string) =>
+    /^[+\d\s().-]+$/.test(value) && value.replace(/\D/g, '').length >= 7;
+
   let clean = raw;
   if (clean.includes('wa.me/') || clean.includes('whatsapp.com/')) {
     const match = clean.match(/(?:wa\.me\/|phone=|send\?phone=|\/)([a-zA-Z0-9_.-]+)(?:\?|$)/i);
@@ -183,17 +186,17 @@ export function parsePhoneAndUsername(input?: any): ParsedPhoneAndUsername {
     if (parenMatch) {
       const u = parenMatch[1].trim();
       const p = parenMatch[2].trim();
-      if (p.replace(/\D/g, '').length >= 7) {
+      if (isPhone(p)) {
         return { phone: p, username: u, isPlaceholder: false, raw };
       }
     }
 
     // Check if combined with phone via delimiter, e.g. '@user123 / 018-9864891' or '@user123 - 0189864891'
-    const delimMatch = clean.match(/^(@[^\s()/,\\-]+)\s*[/,|\\-]\s*(.+)$/);
+    const delimMatch = clean.match(/^(@[^\s()/,\\-]+)\s*[/,|\\]\s*(.+)$/);
     if (delimMatch) {
       const u = delimMatch[1].trim();
       const p = delimMatch[2].trim();
-      if (p.replace(/\D/g, '').length >= 7) {
+      if (isPhone(p)) {
         return { phone: p, username: u, isPlaceholder: false, raw };
       }
     }
@@ -215,8 +218,7 @@ export function parsePhoneAndUsername(input?: any): ParsedPhoneAndUsername {
     if (atMatch) {
       const u = atMatch[1].trim();
       const remainder = clean.replace(atMatch[0], '').replace(/[()/,\\-]/g, ' ').trim();
-      const remainderDigits = remainder.replace(/\D/g, '');
-      if (remainderDigits.length >= 7) {
+      if (isPhone(remainder)) {
         return { phone: remainder, username: u, isPlaceholder: false, raw };
       }
       return { phone: '', username: u, isPlaceholder: false, raw };
@@ -228,12 +230,10 @@ export function parsePhoneAndUsername(input?: any): ParsedPhoneAndUsername {
   if (parenMatch) {
     const part1 = parenMatch[1].trim();
     const part2 = parenMatch[2].trim();
-    const d1 = part1.replace(/\D/g, '');
-    const d2 = part2.replace(/\D/g, '');
-    if (d1.length >= 7 && /[a-zA-Z]/.test(part2)) {
+    if (isPhone(part1) && /[a-zA-Z]/.test(part2)) {
       return { phone: part1, username: '@' + part2.replace(/^@+/, ''), isPlaceholder: false, raw };
     }
-    if (d2.length >= 7 && /[a-zA-Z]/.test(part1)) {
+    if (isPhone(part2) && /[a-zA-Z]/.test(part1)) {
       return { phone: part2, username: '@' + part1.replace(/^@+/, ''), isPlaceholder: false, raw };
     }
   }
@@ -244,34 +244,28 @@ export function parsePhoneAndUsername(input?: any): ParsedPhoneAndUsername {
   if (delimiterMatch) {
     const part1 = delimiterMatch[1].trim();
     const part2 = delimiterMatch[2].trim();
-    const d1 = part1.replace(/\D/g, '');
-    const d2 = part2.replace(/\D/g, '');
-    if (d1.length >= 7 && (part2.startsWith('@') || (/[a-zA-Z]/.test(part2) && d2.length < 7))) {
+    if (isPhone(part1) && (part2.startsWith('@') || (/[a-zA-Z]/.test(part2)))) {
       return { phone: part1, username: '@' + part2.replace(/^@+/, ''), isPlaceholder: false, raw };
     }
-    if (d2.length >= 7 && (part1.startsWith('@') || (/[a-zA-Z]/.test(part1) && d1.length < 7))) {
+    if (isPhone(part2) && (part1.startsWith('@') || (/[a-zA-Z]/.test(part1)))) {
       return { phone: part2, username: '@' + part1.replace(/^@+/, ''), isPlaceholder: false, raw };
     }
   }
 
   // 5. Space-separated phone and username
   // E.g. '0189864891 user123' or 'user123 0189864891'
-  const spaceMatch1 = clean.match(/^(\+?\d[\d\s-]{6,}\d)\s+([a-zA-Z][a-zA-Z0-9_.-]*)$/);
+  const spaceMatch1 = clean.match(/^(\+?\d[\d\s-]{6,}\d)\s+((?=[a-zA-Z0-9_.-]*[a-zA-Z])[a-zA-Z0-9_.-]+)$/);
   if (spaceMatch1) {
     return { phone: spaceMatch1[1].trim(), username: '@' + spaceMatch1[2].trim(), isPlaceholder: false, raw };
   }
-  const spaceMatch2 = clean.match(/^([a-zA-Z][a-zA-Z0-9_.-]*)\s+(\+?\d[\d\s-]{6,}\d)$/);
+  const spaceMatch2 = clean.match(/^((?=[a-zA-Z0-9_.-]*[a-zA-Z])[a-zA-Z0-9_.-]+)\s+(\+?\d[\d\s-]{6,}\d)$/);
   if (spaceMatch2) {
     return { phone: spaceMatch2[2].trim(), username: '@' + spaceMatch2[1].trim(), isPlaceholder: false, raw };
   }
 
-  // 6. Alphanumeric username with letters and numbers (e.g. 'user123', 'syarifah1996', 'sarah_99')
-  // If it has alphabetic characters and not a long sequence of digits (less than 7 digits)
-  const allDigits = clean.replace(/\D/g, '');
-  if (/[a-zA-Z]/.test(clean)) {
-    if (allDigits.length < 7) {
-      return { phone: '', username: '@' + clean.replace(/^@+/, '').trim(), isPlaceholder: false, raw };
-    }
+  // A standalone handle can contain any number of digits.
+  if (/\p{L}/u.test(clean)) {
+    return { phone: '', username: '@' + clean, isPlaceholder: false, raw };
   }
 
   // 7. Pure phone number
