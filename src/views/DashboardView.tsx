@@ -115,75 +115,93 @@ export function DashboardView() {
     return () => window.removeEventListener('sheet-configs-updated', refreshConfigs);
   }, []);
 
-  const fetchDashboardOrders = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
+  const sheetCache = useRef(new Map<string, { orders: any[]; fetchedAt: number }>());
+  const inFlight = useRef(new Map<string, Promise<boolean>>());
+  const refreshVersion = useRef(0);
 
-    // Orders are stored in the annual workbook for their due date, but analysis
-    // groups them by creation date. Read every configured workbook first, then
-    // apply the selected creation year/month in the stats calculation below.
-    const activeConfigs = annualSheets.filter(
-      (sheet: any) =>
-        sheet.year &&
-        sheet.spreadsheetId?.trim() !== '' &&
-        isValidAppsScriptUrl(sheet.scriptUrl?.trim() || globalScriptUrl)
-    );
+  const fetchDashboardOrders = useCallback(async (force = false) => {
+    const version = ++refreshVersion.current;
+    const sources = new Map<string, { spreadsheetId: string; year: string }>();
+    for (const sheet of annualSheets) {
+      const spreadsheetId = extractId(sheet.spreadsheetId);
+      const scriptUrl = sheet.scriptUrl?.trim() || globalScriptUrl;
+      if (!sheet.year || !spreadsheetId || !isValidAppsScriptUrl(scriptUrl)) continue;
+      const url = new URL(scriptUrl);
+      url.searchParams.set('action', 'get_dashboard_orders');
+      url.searchParams.set('spreadsheetId', spreadsheetId);
+      // The dashboard endpoint returns all tabs in the workbook.
+      if (!sources.has(url.href)) sources.set(url.href, { spreadsheetId, year: sheet.year });
+    }
 
-    if (activeConfigs.length === 0) {
-      setRemoteOrders([]);
+    const publish = () => {
+      if (version !== refreshVersion.current) return;
+      const seen = new Set<string>();
+      const rows = Array.from(sources.keys()).flatMap(key => sheetCache.current.get(key)?.orders || []);
+      setRemoteOrders(rows.filter(order => {
+        const id = String(order.orderId || '').trim();
+        if (!id) return true;
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      }));
+    };
+
+    publish();
+    if (!sources.size) {
+      setLastUpdated(null);
+      setIsLoading(false);
       setError(appLanguage === 'ms'
-        ? 'Tiada Database Cloud / URL Apps Script dikonfigurasikan. Sila tetapkan di Sejarah > Tetapan.'
-        : 'No Cloud Database / Apps Script URL configured. Please configure in History > Settings.'
-      );
+        ? 'Tiada pautan Google Sheet dikonfigurasikan.'
+        : 'No Google Sheet connection is configured.');
+      return;
+    }
+
+    const refresh = Array.from(sources).filter(([key]) => {
+      const cached = sheetCache.current.get(key);
+      return force || !cached || Date.now() - cached.fetchedAt >= 60_000;
+    });
+    if (!refresh.length) {
       setIsLoading(false);
       return;
     }
 
-    try {
-      const fetchPromises = activeConfigs.map(async (sheetConfig: any) => {
-        try {
-          const spreadsheetId = extractId(sheetConfig.spreadsheetId);
-          const scriptUrl = sheetConfig.scriptUrl?.trim() || globalScriptUrl;
-          const url = new URL(scriptUrl);
-          url.searchParams.set('action', 'get_dashboard_orders');
-          url.searchParams.set('spreadsheetId', spreadsheetId);
-          url.searchParams.set('year', sheetConfig.year);
-
-          const data = await smartFetchGoogleScript(url);
-          if (data && data.status === 'success' && Array.isArray(data.orders)) {
-            return data.orders.map((order: any) => ({
-              ...order,
-              spreadsheetId,
-              sourceSheetYear: sheetConfig.year,
-            }));
+    setIsLoading(true);
+    setError(null);
+    const results = await Promise.all(refresh.map(async ([key, source]) => {
+      let request = inFlight.current.get(key);
+      if (!request) {
+        request = (async () => {
+          try {
+            const data = await smartFetchGoogleScript(new URL(key));
+            if (data?.status !== 'success' || !Array.isArray(data.orders)) return false;
+            sheetCache.current.set(key, {
+              orders: data.orders.map((order: any) => ({
+                ...order,
+                spreadsheetId: source.spreadsheetId,
+                sourceSheetYear: source.year,
+              })),
+              fetchedAt: Date.now(),
+            });
+            return true;
+          } catch {
+            return false;
+          } finally {
+            inFlight.current.delete(key);
           }
-        } catch (e) {
-          console.warn(`Failed to fetch dashboard orders for ${sheetConfig.year}:`, e);
-        }
-        return [];
-      });
+        })();
+        inFlight.current.set(key, request);
+      }
+      const success = await request;
+      if (success) publish();
+      return success;
+    }));
 
-      const results = await Promise.all(fetchPromises);
-      const ordersById = new Map<string, any>();
-      const ordersWithoutId: any[] = [];
-      results.flat().forEach((order: any) => {
-        const orderId = String(order.orderId || '').trim();
-        if (!orderId) {
-          ordersWithoutId.push(order);
-        } else if (!ordersById.has(orderId)) {
-          ordersById.set(orderId, order);
-        }
-      });
-
-      setRemoteOrders([...ordersById.values(), ...ordersWithoutId]);
-      setLastUpdated(Date.now());
-    } catch (err: any) {
-      console.warn('Dashboard fetch failed:', err);
-      setRemoteOrders([]);
-      setError(appLanguage === 'ms' ? `Ralat mendapatkan data: ${err.message}` : `Failed to fetch data: ${err.message}`);
-    } finally {
-      setIsLoading(false);
-    }
+    if (version !== refreshVersion.current) return;
+    if (results.every(Boolean)) setLastUpdated(Date.now());
+    else setError(appLanguage === 'ms'
+      ? 'Sebahagian data Google Sheet gagal dimuat semula.'
+      : 'Some Google Sheet data could not be refreshed.');
+    setIsLoading(false);
   }, [annualSheets, appLanguage, globalScriptUrl]);
 
   const historyRefreshKey = useMemo(
@@ -730,7 +748,7 @@ export function DashboardView() {
         
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full lg:w-auto">
           <button
-            onClick={() => fetchDashboardOrders(filterYear)}
+            onClick={() => fetchDashboardOrders(true)}
             disabled={isLoading}
             className={`h-10 w-10 shrink-0 rounded-xl font-bold border border-gray-200 flex items-center justify-center transition-all ${
               isLoading ? 'opacity-50 cursor-not-allowed bg-gray-50' : 'bg-surface hover:bg-gray-50 active:scale-95 text-text'
