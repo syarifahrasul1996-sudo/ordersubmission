@@ -15,21 +15,24 @@ const extractId = (input: string) => {
 };
 
 /**
- * Convert the order's urgency into the lead time used by the order form.
- * Super Urgent is 2 hours for new Resume orders and 1 hour for other types.
+ * Match the lead times in UrgencyGrid. Analysis assigns an order to the
+ * calendar date on which work began: due date minus the selected urgency.
  */
 const getUrgencyLeadHours = (order: any): number => {
-  const urgency = String(order.jenis || order.urgency || '').trim().toLowerCase();
-  if (
-    urgency.includes('not urgent') ||
-    urgency.includes('tidak') ||
-    urgency.includes('tak urgent') ||
-    urgency.includes('normal') ||
-    urgency.includes('standard')
-  ) return 72;
+  const urgency = String(order.jenis || order.urgency || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
+  const orderType = String(order.order || order.mainType || order.jenisTempahan || '')
+    .trim()
+    .toLowerCase();
+
+  if (urgency.includes('noturgent') || urgency.includes('takurgent') ||
+      urgency.includes('tidakurgent') || urgency.includes('normal') ||
+      urgency.includes('standard')) return 72;
   if (urgency.includes('super')) {
-    const orderType = String(order.order || order.mainType || order.jenisTempahan || '').trim().toLowerCase();
-    return orderType.includes('resume') ? 2 : 1;
+    // UrgencyGrid uses 1 hour for edits/other orders, 2 hours for new resumes.
+    return orderType.includes('resume') && !orderType.includes('edit') ? 2 : 1;
   }
   if (urgency.includes('semi')) return 48;
   if (urgency.includes('urgent')) return 24;
@@ -255,10 +258,7 @@ export function DashboardView() {
       const dueTimestamp = remoteDue > 0 ? remoteDue : localDue > 0 ? localDue : parsedDue;
       if (!Number.isFinite(dueTimestamp) || dueTimestamp <= 0) return null;
 
-      const storedLeadHours = Number(localState?.baseHours);
-      const leadHours = Number.isFinite(storedLeadHours) && storedLeadHours > 0
-        ? storedLeadHours
-        : getUrgencyLeadHours(order);
+      const leadHours = getUrgencyLeadHours(order);
       const analysisTimestamp = dueTimestamp - leadHours * 60 * 60 * 1000;
       return analysisTimestamp > 0 ? analysisTimestamp : null;
     };
