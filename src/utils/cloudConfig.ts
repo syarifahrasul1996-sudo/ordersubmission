@@ -1,4 +1,5 @@
 import { safeGetLocalStorage, safeGetLocalStorageJSON, safeSetLocalStorage, safeSetLocalStorageJSON } from './storage';
+import { getFirebaseIdToken } from '../firebaseClient';
 
 export interface AnnualSheetConfig {
   year: string;
@@ -151,83 +152,107 @@ export function mergeRemoteSheetConfigs(remote?: SyncedSheetConfigsPayload | nul
   if (!remote || typeof window === 'undefined') return false;
   let changed = false;
 
-  if (remote.globalScriptUrl && isValidAppsScriptUrl(remote.globalScriptUrl)) {
-    const currentGlobal = safeGetLocalStorage('db_global_script_url') || '';
-    if (!currentGlobal.trim() || (remote.updatedAt && remote.globalScriptUrl.trim() !== currentGlobal.trim())) {
-      safeSetLocalStorage('db_global_script_url', remote.globalScriptUrl.trim());
+  if (remote.updatedAt && Array.isArray(remote.annualSheets)) {
+    const nextSheets = remote.annualSheets
+      .map((item) => {
+        const year = String(item?.year || '').trim();
+        if (!/^\\d{4}$/.test(year)) return null;
+        return {
+          year,
+          spreadsheetId: extractSpreadsheetId(String(item?.spreadsheetId || '').trim()) || getDefaultSpreadsheetIdForYear(year),
+          scriptUrl: String(item?.scriptUrl || '').trim(),
+        };
+      })
+      .filter((item): item is AnnualSheetConfig => !!item)
+      .sort((a, b) => String(b.year).localeCompare(String(a.year)));
+    const currentSheets = safeGetLocalStorageJSON<AnnualSheetConfig[]>('db_annual_sheets', []);
+    if (JSON.stringify(currentSheets) !== JSON.stringify(nextSheets)) {
+      safeSetLocalStorageJSON('db_annual_sheets', nextSheets);
       changed = true;
     }
-  }
 
-  if (Array.isArray(remote.annualSheets) && remote.annualSheets.length > 0) {
-    const currentSheets = getAnnualSheets();
-    const mergedMap = new Map<string, AnnualSheetConfig>();
-
-    for (const s of currentSheets) {
-      if (s.year) mergedMap.set(s.year, { ...s });
-    }
-
-    for (const r of remote.annualSheets) {
-      const yr = String(r?.year || '').trim();
-      if (!yr) continue;
-      const remoteId = String(r?.spreadsheetId || '').trim();
-      const remoteScript = String(r?.scriptUrl || '').trim();
-      const localExisting = mergedMap.get(yr);
-
-      if (!localExisting) {
-        mergedMap.set(yr, {
-          year: yr,
-          spreadsheetId: remoteId || getDefaultSpreadsheetIdForYear(yr),
-          scriptUrl: remoteScript,
-        });
+    if (typeof remote.globalScriptUrl === 'string') {
+      const currentGlobal = safeGetLocalStorage('db_global_script_url') || '';
+      const nextGlobal = isValidAppsScriptUrl(remote.globalScriptUrl) ? remote.globalScriptUrl.trim() : '';
+      if (currentGlobal.trim() !== nextGlobal) {
+        safeSetLocalStorage('db_global_script_url', nextGlobal);
         changed = true;
-      } else {
-        const nextId =
-          remoteId && (!localExisting.spreadsheetId.trim() || (remote.updatedAt && remoteId !== localExisting.spreadsheetId.trim()))
-            ? remoteId
-            : localExisting.spreadsheetId;
-        const nextScript =
-          remoteScript && (!localExisting.scriptUrl.trim() || (remote.updatedAt && remoteScript !== localExisting.scriptUrl.trim()))
-            ? remoteScript
-            : localExisting.scriptUrl;
-        if (nextId !== localExisting.spreadsheetId || nextScript !== localExisting.scriptUrl) {
-          mergedMap.set(yr, { year: yr, spreadsheetId: nextId, scriptUrl: nextScript });
+      }
+    }
+  } else {
+    if (remote.globalScriptUrl && isValidAppsScriptUrl(remote.globalScriptUrl)) {
+      const currentGlobal = safeGetLocalStorage('db_global_script_url') || '';
+      if (!currentGlobal.trim()) {
+        safeSetLocalStorage('db_global_script_url', remote.globalScriptUrl.trim());
+        changed = true;
+      }
+    }
+    if (Array.isArray(remote.annualSheets) && remote.annualSheets.length > 0) {
+      const currentSheets = getAnnualSheets();
+      const mergedMap = new Map<string, AnnualSheetConfig>(currentSheets.map((item) => [item.year, { ...item }]));
+      for (const item of remote.annualSheets) {
+        const year = String(item?.year || '').trim();
+        if (!year) continue;
+        const current = mergedMap.get(year);
+        if (!current) {
+          mergedMap.set(year, {
+            year,
+            spreadsheetId: extractSpreadsheetId(String(item.spreadsheetId || '').trim()) || getDefaultSpreadsheetIdForYear(year),
+            scriptUrl: String(item.scriptUrl || '').trim(),
+          });
           changed = true;
         }
       }
-    }
-
-    if (changed) {
-      const mergedList = Array.from(mergedMap.values()).sort((a, b) => String(b.year).localeCompare(String(a.year)));
-      safeSetLocalStorageJSON('db_annual_sheets', mergedList);
+      if (changed) {
+        safeSetLocalStorageJSON('db_annual_sheets', Array.from(mergedMap.values()).sort((a, b) => String(b.year).localeCompare(String(a.year))));
+      }
     }
   }
 
-  if (changed) {
-    window.dispatchEvent(new CustomEvent('sheet-configs-updated'));
-  }
-
+  if (changed) window.dispatchEvent(new CustomEvent('sheet-configs-updated'));
   return changed;
+}
+
+export async function fetchSheetConfigsFromServer(): Promise<SyncedSheetConfigsPayload | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const token = await getFirebaseIdToken();
+    if (!token) return null;
+    const response = await fetch(`${window.location.origin}/api/settings/sheets`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data?.success && data.sheetConfigs && Array.isArray(data.sheetConfigs.annualSheets)
+      ? data.sheetConfigs as SyncedSheetConfigsPayload
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function syncSheetConfigsToServer(
   annualSheets: AnnualSheetConfig[],
   globalScriptUrl: string
-): Promise<void> {
-  if (typeof window === 'undefined') return;
+): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
   try {
-    const base = window.location?.origin || '';
-    await fetch(`${base}/api/settings/sheets`, {
+    const token = await getFirebaseIdToken();
+    if (!token) return false;
+    const response = await fetch(`${window.location.origin}/api/settings/sheets`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({
         annualSheets,
         globalScriptUrl: (globalScriptUrl || '').trim(),
       }),
     });
+    const data = await response.json().catch(() => null);
     window.dispatchEvent(new CustomEvent('sheet-configs-updated'));
+    return response.ok && data?.success === true;
   } catch {
-    // offline or transient failure; local settings remain persisted
+    return false;
   }
 }
 
