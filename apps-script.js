@@ -128,16 +128,15 @@ function doPost(e) {
     var action = data.action || "update_order";
     var spreadsheetId = data.spreadsheetId;
 
-    if (action === "test_diagnostic_connection" || (data.rowData && data.rowData[0] === "test_diagnostic_connection")) {
-      return jsonResponse("success", "Diagnostic connection successful");
-    }
-
     var sheetCheck = validateAllowedSpreadsheet(spreadsheetId);
     if (!sheetCheck.ok) {
       return jsonResponse("error", sheetCheck.message, { code: 403 });
     }
 
     var ss = SpreadsheetApp.openById(sheetCheck.spreadsheetId);
+    if (action === "test_diagnostic_connection" || (data.rowData && data.rowData[0] === "test_diagnostic_connection")) {
+      return jsonResponse("success", "Diagnostic connection successful");
+    }
     var sheets = ss.getSheets();
 
     if (action === "delete_order") {
@@ -267,9 +266,10 @@ function doPost(e) {
       var targetDate = new Date();
       if (due) {
         var parsedDObj = parseDueDate(due);
-        if (parsedDObj) {
-          targetDate = parsedDObj;
+        if (!parsedDObj) {
+          return jsonResponse("error", "Invalid due date");
         }
+        targetDate = parsedDObj;
       }
       var monthNamesEn = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
       var targetSheetEn = monthNamesEn[targetDate.getMonth()] + " " + targetDate.getFullYear();
@@ -287,10 +287,14 @@ function doPost(e) {
       if (foundRow && foundSheet) {
         if (foundSheet.getName() !== targetSheet.getName()) {
           // Move sheets because the due date changes!
-          foundSheet.deleteRow(foundRow);
+          if (rowData.length === 11) {
+            rowData.push(foundSheet.getRange(foundRow, 12).getValue());
+          }
           targetSheet.appendRow(rowData);
           var newRow = targetSheet.getLastRow();
           applyRowTemplate(targetSheet, newRow);
+          SpreadsheetApp.flush();
+          foundSheet.deleteRow(foundRow);
         } else {
           foundSheet.getRange(foundRow, 1, 1, rowData.length).setValues([rowData]);
           applyRowTemplate(foundSheet, foundRow);
@@ -566,7 +570,7 @@ function ensureSheetSetup(sheet) {
     sheet.appendRow(["", "", "", "", "", "", "", "", "", "", "", ""]);
   }
 
-  sheet.getRange(2, 1).insertCheckboxes();
+  sheet.getRange(2, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
   sheet.setFrozenRows(1);
 }
 
@@ -680,7 +684,7 @@ function applyRowTemplate(sheet, targetRow) {
   var lastCol = Math.max(sheet.getLastColumn(), 11);
 
   if (targetRow === 2) {
-    sheet.getRange(targetRow, 1).insertCheckboxes();
+    sheet.getRange(targetRow, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
     return;
   }
 
@@ -696,7 +700,7 @@ function applyRowTemplate(sheet, targetRow) {
     false
   );
 
-  sheet.getRange(targetRow, 1).insertCheckboxes();
+  sheet.getRange(targetRow, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
 }
 
 function normalizeCheckboxValue(value) {
@@ -761,7 +765,7 @@ function jsonResponse(status, message, extra) {
 
 function parseDueDate(value) {
   if (Object.prototype.toString.call(value) === "[object Date]") {
-    return value;
+    return isNaN(value.getTime()) ? null : value;
   }
 
   var text = String(value || "")
@@ -771,21 +775,23 @@ function parseDueDate(value) {
     
   if (!text) return null;
 
-  var match = text.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s*at\s*(\d{1,2}):(\d{2})\s*(am|pm))?/i);
-  if (!match) return null;
+  var iso = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  var slash = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s*at\s*(\d{1,2}):(\d{2})\s*(am|pm))?$/i);
+  if (!iso && !slash) return null;
 
-  var day = Number(match[1]);
-  var month = Number(match[2]) - 1;
-  var year = Number(match[3]);
+  var year = Number(iso ? iso[1] : slash[3]);
+  var month = Number(iso ? iso[2] : slash[2]) - 1;
+  var day = Number(iso ? iso[3] : slash[1]);
+  var hour = slash && slash[4] ? Number(slash[4]) : 0;
+  var minute = slash && slash[5] ? Number(slash[5]) : 0;
+  if (slash && slash[6]) {
+    if (hour < 1 || hour > 12 || minute > 59) return null;
+    hour = hour % 12 + (slash[6].toLowerCase() === "pm" ? 12 : 0);
+  }
 
-  var hour = match[4] ? Number(match[4]) : 0;
-  var minute = match[5] ? Number(match[5]) : 0;
-  var ampm = match[6] ? match[6].toLowerCase() : "";
-
-  if (ampm === "pm" && hour < 12) hour += 12;
-  if (ampm === "am" && hour === 12) hour = 0;
-
-  return new Date(year, month, day, hour, minute);
+  var date = new Date(year, month, day, hour, minute);
+  if (date.getFullYear() !== year || date.getMonth() !== month || date.getDate() !== day) return null;
+  return date;
 }
 
 function searchDatabase(e) {
