@@ -156,7 +156,7 @@ export function mergeRemoteSheetConfigs(remote?: SyncedSheetConfigsPayload | nul
     const nextSheets = remote.annualSheets
       .map((item) => {
         const year = String(item?.year || '').trim();
-        if (!/^\\d{4}$/.test(year)) return null;
+        if (!/^\d{4}$/.test(year)) return null;
         return {
           year,
           spreadsheetId: extractSpreadsheetId(String(item?.spreadsheetId || '').trim()) || getDefaultSpreadsheetIdForYear(year),
