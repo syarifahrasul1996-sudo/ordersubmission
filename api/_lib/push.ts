@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { applicationDefault, cert, getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore, Firestore } from "firebase-admin/firestore";
+import { getAuth, DecodedIdToken } from "firebase-admin/auth";
 import * as webpush from "web-push";
 
 export type ApiRequest = {
@@ -46,6 +47,22 @@ export function getDb(): Firestore {
 
   dbCache = getFirestore(app, FIRESTORE_DATABASE_ID);
   return dbCache;
+}
+
+export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<DecodedIdToken | null> {
+  const rawHeader = req.headers.authorization || req.headers.Authorization;
+  const header = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+  const match = typeof header === "string" ? header.match(/^Bearer\\s+(.+)$/i) : null;
+  if (!match) return null;
+
+  try {
+    getDb();
+    const app = getApps()[0];
+    if (!app) return null;
+    return await getAuth(app).verifyIdToken(match[1]);
+  } catch {
+    return null;
+  }
 }
 
 export function setCors(res: ApiResponse): void {
