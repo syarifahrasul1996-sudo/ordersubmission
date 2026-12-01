@@ -5,7 +5,7 @@ import { cn } from '../cn';
 import { Clock, Trash2, Calendar, AlertCircle, RefreshCcw, Save, Bell, Check, Search, Database, Phone, Settings, ChevronDown, ChevronUp, Link, X, ArrowRight, Zap, Code, ExternalLink } from 'lucide-react';
 import { useAppContext } from '../AppContext';
 import { formatPhoneUniversal, getWhatsAppLink, isWhatsAppUsername, parsePhoneAndUsername, parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, parseMainType, deduplicateHistoryList, reconcileOrdersByUniqueId, extractPendapatanValue, smartFetchGoogleScript } from '../utils';
-import { getOrderDueTimestamp } from '../utils/orderWindow';
+import { getOrderDueTimestamp, isActivePendingOrder } from '../utils/orderWindow';
 import {
   getAnnualSheets,
   mergeMissingDefaultYears,
@@ -167,10 +167,6 @@ export function HistoryView() {
   const pendingTimeFilter = historyPendingTimeFilter;
   const setPendingTimeFilter = setHistoryPendingTimeFilter;
 
-  useEffect(() => {
-    setHistoryDeliveryFilter('pending');
-    setHistoryPendingTimeFilter('today');
-  }, []);
   const [activeTab, setActiveTab] = useState<'local' | 'remote' | 'drafts' | 'trash'>('local');
   const [searchQuery, setSearchQuery] = useState('');
   const [remoteResults, setRemoteResults] = useState<any[]>([]);
@@ -226,7 +222,7 @@ export function HistoryView() {
     return reconciled.filter(Boolean).filter((item) => {
       if (item.state?.isDeleted) return false;
       if (deliveryFilter === 'delivered' && !item.state?.isDelivered) return false;
-      if (deliveryFilter === 'pending' && item.state?.isDelivered) return false;
+      if (deliveryFilter === 'pending' && !isActivePendingOrder(item, new Date(currentTime))) return false;
       
       // If pending filter is active, apply sub-time filters
       if (deliveryFilter === 'pending' && pendingTimeFilter !== 'all') {
@@ -362,7 +358,7 @@ export function HistoryView() {
     // Use reconciled history for stats to prevent duplicate counting
     const reconciled = reconcileOrdersByUniqueId(history);
     reconciled.forEach(item => {
-      if (item.state?.isDeleted || item.state?.isDelivered) return;
+      if (!isActivePendingOrder(item, new Date(currentTime))) return;
       
       const due = getOrderDueTimestamp(item);
       if (!due) return;
