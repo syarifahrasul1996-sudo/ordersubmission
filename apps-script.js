@@ -859,6 +859,7 @@ function searchDatabase(e) {
 
 function formatPhoneForSheet(phone) {
   var original = String(phone || "").trim();
+  if (/[@\p{L}]/u.test(original)) return original;
   var digits = original.replace(/\D/g, "");
 
   if (!digits) return "";
