@@ -311,7 +311,8 @@ export function DashboardView() {
     localOrders.forEach((order) => addOrMergeOrder(order, true));
     const orders = Array.from(ordersByIdentity.values());
     
-    const availableYearsSet = new Set<string>(annualSheets.filter((s:any) => s.year).map((s:any) => s.year));
+    const configuredYears = new Set(annualSheets.map(sheet => sheet.year).filter(year => /^\d{4}$/.test(year)));
+    const availableYearsSet = new Set(configuredYears);
     if (filterYear !== 'all' && !availableYearsSet.has(filterYear)) {
       availableYearsSet.add(filterYear);
     }
@@ -364,6 +365,11 @@ export function DashboardView() {
             ? localDue
             : parsedLocalDue;
       if (!Number.isFinite(dueTimestamp) || dueTimestamp <= 0) return null;
+      const dueYear = new Date(dueTimestamp).getFullYear();
+      if (!Number.isFinite(dueYear) ||
+          (configuredYears.size > 0 && !configuredYears.has(String(dueYear)))) return null;
+
+      // Apply urgency after validating the due year so January orders can land in December.
 
       const leadHours = getUrgencyLeadHours({
         ...order,
@@ -851,8 +857,8 @@ export function DashboardView() {
               <AlertCircle className="w-4 h-4 mr-2 shrink-0" />
               <p className="flex-1">
                 {appLanguage === 'ms' 
-                  ? `${stats.invalidDatesCount} order mempunyai tarikh yang tidak sah (tidak ditunjukkan dalam carta bulanan). Klik untuk lihat.`
-                  : `${stats.invalidDatesCount} orders have invalid dates (excluded from monthly chart). Click to view.`}
+                  ? `${stats.invalidDatesCount} order mempunyai tarikh yang tidak sah (tidak ditunjukkan dalam carta mengikut tarikh). Klik untuk lihat.`
+                  : `${stats.invalidDatesCount} orders have invalid dates (excluded from date charts). Click to view.`}
               </p>
             </button>
           )}
