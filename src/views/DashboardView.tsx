@@ -724,7 +724,13 @@ export function DashboardView() {
                     ? (appLanguage === 'ms' ? 'Order Mengikut Tahun' : 'Orders By Year')
                     : filterMonth === 'all'
                       ? (appLanguage === 'ms' ? `Order Mengikut Bulan (${filterYear})` : `Orders By Month (${filterYear})`)
-                      : (appLanguage === 'ms' ? `Order Mengikut Hari (${stats.months[parseInt(filterMonth) - 1]} ${filterYear})` : `Orders By Day (${stats.months[parseInt(filterMonth) - 1]} ${filterYear})`)}
+                      : (appLanguage === 'ms'
+                        ? dailyGraphMode === 'income'
+                          ? `Pendapatan Mengikut Hari (${stats.months[parseInt(filterMonth) - 1]} ${filterYear})`
+                          : `Order Mengikut Hari (${stats.months[parseInt(filterMonth) - 1]} ${filterYear})`
+                        : dailyGraphMode === 'income'
+                          ? `Income By Day (${stats.months[parseInt(filterMonth) - 1]} ${filterYear})`
+                          : `Orders By Day (${stats.months[parseInt(filterMonth) - 1]} ${filterYear})`)}
                 </h3>
                 {filterYear !== 'all' && filterMonth !== 'all' && (
                   <>
