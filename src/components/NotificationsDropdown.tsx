@@ -203,10 +203,10 @@ export function NotificationsDropdown() {
     setTestSending(true);
     setTestResult(null);
 
-    const title = appLanguage === 'ms' ? '🔥 Ujian Notifikasi Berjaya!' : '🔥 Test Notification Sent!';
-    const body = appLanguage === 'ms' 
-      ? 'Notifikasi peringatan pesanan berfungsi & disegerakkan ke semua peranti.' 
-      : 'Order reminder notifications are active & synced across all devices.';
+    const title = appLanguage === 'ms' ? '🔥 Ujian Notifikasi' : '🔥 Test Notification';
+    const body = appLanguage === 'ms'
+      ? 'Ujian penghantaran notifikasi push.'
+      : 'Push notification delivery test.';
 
     const res = await sendTestFCMNotification(registeredFid || 'local_device', title, body, true);
     await syncAllDevicesNotifications().catch(() => {});
@@ -242,8 +242,8 @@ export function NotificationsDropdown() {
         setTestResult({
           success: true,
           message: appLanguage === 'ms'
-            ? 'Notifikasi peranti berjaya dipaparkan pada telefon anda! Sistem peringatan aktif dan sedia berfungsi.'
-            : 'Device notification successfully displayed on your phone! Reminder system is active and ready.'
+            ? 'Notifikasi ujian dipaparkan pada peranti ini. Penghantaran push ke peranti lain tidak disahkan.'
+            : 'The test notification appeared on this device. Push delivery to other devices was not confirmed.'
         });
       } else {
         setTestResult({
