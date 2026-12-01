@@ -241,58 +241,53 @@ export function DashboardView() {
       }));
 
     const ordersByIdentity = new Map<string, any>();
+    const orderKeysById = new Map<string, string>();
     const orderKeysBySignature = new Map<string, string>();
-    const identityParts = (order: any) => {
+    const signatureFor = (order: any) => {
       const name = String(order.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
       const phone = String(order.phone || '').replace(/\D/g, '');
       const type = String(order.order || order.jenisTempahan || '').trim().toLowerCase();
       const due = String(order.due || '').trim().toLowerCase();
-      return { name, phone, type, due };
-    };
-    const signatureFor = (order: any) => {
-      const parts = identityParts(order);
-      if (!parts.name && !parts.phone) return '';
-      return [parts.phone, parts.name, parts.type, parts.due].join('|');
-    };
-    const keyFor = (order: any, signature: string) => {
-      const id = String(order.orderId || '').trim();
-      return id ? 'id:' + id : signature ? 'sig:' + signature : '';
+      if (!name && !phone) return '';
+      return [phone, name, type, due].join('|');
     };
     const addOrMergeOrder = (incoming: any, isLocal: boolean) => {
+      const id = String(incoming.orderId || '').trim();
       const signature = signatureFor(incoming);
-      const identityKey = keyFor(incoming, signature);
-      if (!identityKey) return;
+      const existingKey = (id && orderKeysById.get(id)) ||
+        (signature && orderKeysBySignature.get(signature));
+      const key = existingKey || (id ? 'id:' + id : signature ? 'sig:' + signature : '');
+      if (!key) return;
 
-      const signatureKey = signature ? orderKeysBySignature.get(signature) : undefined;
-      const existingKey = ordersByIdentity.has(identityKey) ? identityKey : signatureKey;
-      if (existingKey && ordersByIdentity.has(existingKey)) {
-        const existing = ordersByIdentity.get(existingKey);
+      const existing = ordersByIdentity.get(key);
+      let order = incoming;
+      if (existing) {
         const remote = isLocal ? existing : incoming;
         const local = isLocal ? incoming : existing;
-        const merged = { ...local, ...remote };
+        order = { ...local, ...remote };
         ['name', 'phone', 'order', 'template', 'bahasa', 'addon', 'jenis', 'due', 'link', 'orderId', 'price', 'bayaran'].forEach((field) => {
-          if ((merged[field] === undefined || merged[field] === null || String(merged[field]).trim() === '') &&
+          if ((order[field] === undefined || order[field] === null || String(order[field]).trim() === '') &&
               local[field] !== undefined && local[field] !== null && String(local[field]).trim() !== '') {
-            merged[field] = local[field];
+            order[field] = local[field];
           }
         });
-        if (!(Number(merged.dueTimestamp) > 0) && Number(local.dueTimestamp) > 0) {
-          merged.dueTimestamp = local.dueTimestamp;
+        if (!(Number(order.dueTimestamp) > 0) && Number(local.dueTimestamp) > 0) {
+          order.dueTimestamp = local.dueTimestamp;
         }
-        ordersByIdentity.set(existingKey, merged);
-        if (signature) orderKeysBySignature.set(signature, existingKey);
-        const mergedId = String(merged.orderId || '').trim();
-        if (mergedId) ordersByIdentity.set('id:' + mergedId, merged);
-        return;
       }
 
-      ordersByIdentity.set(identityKey, incoming);
-      if (signature) orderKeysBySignature.set(signature, identityKey);
+      ordersByIdentity.set(key, order);
+      if (id) orderKeysById.set(id, key);
+      if (signature) orderKeysBySignature.set(signature, key);
+      const mergedId = String(order.orderId || '').trim();
+      if (mergedId) orderKeysById.set(mergedId, key);
+      const mergedSignature = signatureFor(order);
+      if (mergedSignature) orderKeysBySignature.set(mergedSignature, key);
     };
 
     remoteOrders.forEach((order) => addOrMergeOrder(order, false));
     localOrders.forEach((order) => addOrMergeOrder(order, true));
-    const orders = Array.from(new Set(ordersByIdentity.values()));
+    const orders = Array.from(ordersByIdentity.values());
     
     const availableYearsSet = new Set<string>(annualSheets.filter((s:any) => s.year).map((s:any) => s.year));
     if (filterYear !== 'all' && !availableYearsSet.has(filterYear)) {
