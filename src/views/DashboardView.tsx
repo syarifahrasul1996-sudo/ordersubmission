@@ -39,6 +39,19 @@ const getUrgencyLeadHours = (order: any): number => {
   return 72;
 };
 
+function contactIssue(value: unknown): 'missing' | 'number' | null {
+  const contact = parsePhoneAndUsername(value);
+  if (!contact.phone) return contact.username ? null : 'missing';
+
+  const digits = contact.phone.replace(/\D/g, '');
+  if (!/^[+\d\s().-]+$/.test(contact.phone) || digits.length < 8 ||
+      digits.length > 15 || /^(\d)\1+$/.test(digits)) return 'number';
+
+  const mobile = digits.match(/^(?:60|0)(1\d+)$/)?.[1];
+  if (mobile && (mobile.length < 9 || mobile.length > 10)) return 'number';
+  return null;
+}
+
 interface SafeResponsiveContainerProps {
   children: React.ReactElement;
 }
@@ -548,10 +561,15 @@ export function DashboardView() {
       years,
       months,
       invalidDatesCount,
-      invalidOrdersList
+      invalidOrdersList,
+      contactIssues: orders.flatMap(order => {
+        const issue = contactIssue(order.phone);
+        return issue ? [{ order, issue }] : [];
+      }),
     };
   }, [remoteOrders, appLanguage, filterYear, filterMonth, annualSheets, history]);
 
+  const [showContactIssues, setShowContactIssues] = useState(false);
   const [showInvalidModal, setShowInvalidModal] = useState(false);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [dailyGraphMode, setDailyGraphMode] = useState<'orders' | 'income'>('orders');
@@ -616,6 +634,7 @@ export function DashboardView() {
 
     pushView('customer-info', updates);
     setShowInvalidModal(false);
+    setShowContactIssues(false);
     setSelectedDayKey(null);
   };
   const handleDayChartClick = (dayLabel: string) => {
@@ -629,6 +648,41 @@ export function DashboardView() {
 
   return (
     <>
+      {showContactIssues && (
+        <div className="fixed inset-0 z-[1000] flex items-start justify-center p-4 pt-10">
+          <div className="absolute inset-0 bg-black/60" onClick={() => setShowContactIssues(false)} />
+          <section role="dialog" aria-modal="true" aria-labelledby="contact-review-title"
+            className="relative flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-border bg-surface p-4 shadow-xl">
+            <h3 id="contact-review-title" className="mb-2 font-bold text-text">
+              {appLanguage === 'ms' ? 'Semak Nombor Telefon' : 'Review Phone Numbers'} ({stats.contactIssues.length})
+            </h3>
+            <div className="overflow-y-auto divide-y divide-gray-200">
+              {stats.contactIssues.length === 0 && (
+                <p className="py-3 text-sm text-subtext">
+                  {appLanguage === 'ms' ? 'Tiada maklumat hubungan yang perlu disemak.' : 'No contact details flagged for review.'}
+                </p>
+              )}
+              {stats.contactIssues.map(({ order, issue }, index) => (
+                <button type="button" key={order.orderId || index} onClick={() => handleOrderClick(order)}
+                  className="block w-full rounded-lg p-3 text-left hover:bg-primary/10">
+                  <span className="block text-sm font-bold text-text">{order.name || order.orderId || '—'}</span>
+                  <span className="block text-xs text-text">{String(order.phone || '—')} · {order.due || '—'}</span>
+                  <span className="block text-xs text-subtext">
+                    {issue === 'missing'
+                      ? (appLanguage === 'ms' ? 'Maklumat hubungan kosong' : 'Missing contact details')
+                      : (appLanguage === 'ms' ? 'Nombor telefon perlu disemak' : 'Check phone number format')}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={() => setShowContactIssues(false)}
+              className="mt-3 rounded-xl border border-border px-4 py-2 text-sm font-bold text-text">
+              {appLanguage === 'ms' ? 'Tutup' : 'Close'}
+            </button>
+          </section>
+        </div>
+      )}
+
       {/* Invalid Dates Modal - Placed at the top level to ensure correct fixed positioning */}
       {showInvalidModal && (
         <div className="fixed inset-0 z-[999] flex items-start justify-center p-4 pt-10 sm:pt-20">
@@ -733,6 +787,10 @@ export function DashboardView() {
       )}
 
       <div className="flex flex-col p-4 sm:p-6 space-y-6 pb-[calc(env(safe-area-inset-bottom)+6.5rem)] max-w-7xl mx-auto w-full">
+        <button type="button" onClick={() => setShowContactIssues(true)}
+          className="self-start rounded-xl border border-border bg-surface px-3 py-2 text-sm font-bold text-text">
+          {appLanguage === 'ms' ? 'Semak Nombor Telefon' : 'Review Phone Numbers'} ({stats.contactIssues.length})
+        </button>
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-2">
         <div>
           <h2 className="text-2xl font-black text-text tracking-tighter">
