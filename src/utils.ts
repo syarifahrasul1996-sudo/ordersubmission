@@ -873,45 +873,16 @@ export async function smartFetchGoogleScript<T = any>(
 
   const requestUrl = parsedTarget.toString();
 
-  // Strategy 1: Server-side proxy (bypasses browser CORS reliably; attaches Firebase token when signed in)
-  let proxyFailureReason = '';
-  try {
-    const { getFirebaseIdToken } = await import('./firebaseClient');
-    const idToken = await getFirebaseIdToken().catch(() => null);
-    const proxyUrl = `/api/sync-proxy?url=${encodeURIComponent(requestUrl)}`;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), Math.min(timeoutMs, 50000));
-
-    try {
-      const resp = await fetch(proxyUrl, {
-        signal: controller.signal,
-        headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
-      });
-      clearTimeout(timeoutId);
-
-      if (resp.status === 401 || resp.status === 403) {
-        const errData = await resp.json().catch(() => ({}));
-        throw new Error(errData.error || `Proxy authorization failed (${resp.status})`);
-      }
-
-      if (resp.ok) {
-        const text = await resp.text();
-        return parseJsonResponse<T>(text);
-      }
-
-      if (resp.status !== 404) {
-        const errText = await resp.text().catch(() => '');
-        proxyFailureReason = `Proxy HTTP ${resp.status}${errText ? `: ${errText.slice(0, 120)}` : ''}`;
-        throw new Error(proxyFailureReason);
-      }
-    } finally {
-      clearTimeout(timeoutId);
-    }
-  } catch (err: any) {
-    if (err?.message?.includes('authorization') || err?.message?.includes('HTTP ')) {
-      throw err;
-    }
-    proxyFailureReason = err?.message || 'Server proxy unreachable';
+  const relay = await fetch('/api/sheet-request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: requestUrl }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (relay.status !== 404) {
+    const result = await relay.json();
+    if (!relay.ok) throw new Error(result.error || 'Google Sheet request failed');
+    return result as T;
   }
 
   // Strategy 2: Direct browser fetch with JSON (handled locally without global error suppression)
@@ -935,6 +906,6 @@ export async function smartFetchGoogleScript<T = any>(
     const detail = err?.name === 'AbortError'
       ? `Google Sheet request timed out after ${timeoutMs}ms`
       : (err?.message || 'Direct fetch blocked by CORS or network error');
-    throw new Error(proxyFailureReason ? `${detail} (${proxyFailureReason})` : detail);
+    throw new Error(detail);
   }
 }
