@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import type { OrderHistoryItem, AppState } from '../types';
-import { parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, parseMainType, deduplicateHistoryList, extractPendapatanValue, smartFetchGoogleScript } from '../utils';
+import { parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, isWhatsAppUsername, parseMainType, deduplicateHistoryList, extractPendapatanValue, smartFetchGoogleScript } from '../utils';
 
 import { getActiveScriptUrl, getAnnualSheets, extractSpreadsheetId as extractId, isValidAppsScriptUrl } from './cloudConfig';
 import { safeGetLocalStorage, safeSetLocalStorage } from './storage';
@@ -234,6 +234,10 @@ export async function silentBackgroundSync(
             if (existingItem.state?.isDeleted) continue;
 
             const localState: Partial<AppState> = existingItem.state || {};
+            const localContact = String(localState.customerPhone || localState.phone || '').trim();
+            if (!String(newState.customerPhone ?? '').trim() && isWhatsAppUsername(localContact)) {
+              newState.customerPhone = localContact;
+            }
 
             const hasDiff =
               String(localState.orderId || '') !== generatedOrderId ||
