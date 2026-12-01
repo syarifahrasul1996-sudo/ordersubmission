@@ -539,43 +539,67 @@ export function DashboardView() {
   const [dailyGraphMode, setDailyGraphMode] = useState<'orders' | 'income'>('orders');
 
   const handleOrderClick = (order: any) => {
-    // Basic urgency mapping
-    const urgencyVal = (order.urgency || order.pakej || '').toLowerCase();
+    const urgencyVal = String(order.jenis || order.urgency || order.customerJenis || order.pakej || '')
+      .trim()
+      .toLowerCase();
     let urgency: AppState['urgency'] = 'normal';
     if (urgencyVal.includes('super')) urgency = 'super';
     else if (urgencyVal.includes('semi')) urgency = 'semi';
+    else if (
+      urgencyVal.includes('not urgent') ||
+      urgencyVal.includes('noturgent') ||
+      urgencyVal.includes('tak urgent') ||
+      urgencyVal.includes('takurgent') ||
+      urgencyVal.includes('tidak urgent') ||
+      urgencyVal.includes('tidakurgent') ||
+      urgencyVal.includes('normal') ||
+      urgencyVal.includes('standard')
+    ) urgency = 'normal';
     else if (urgencyVal.includes('urgent')) urgency = 'urgent';
 
-    const orderType = (order.order || order.jenisTempahan || 'Resume').trim();
-    
-    // Parse due date for state
-    const { timestamp: dueTs } = parseDateStringToTimestamp(order.due || '', -1);
-    const isDueInvalid = dueTs === -1 || !(order.due || '').trim();
+    const orderType = String(order.order || order.jenisTempahan || order.mainType || 'Resume').trim();
+    const { timestamp: parsedDueTs } = parseDateStringToTimestamp(order.due || order.customerDue || '', 0);
+    const fallbackDueTs = Number(order.dueTimestamp) || 0;
+    const dueTs = parsedDueTs > 0 ? parsedDueTs : fallbackDueTs;
+    const isDueInvalid = dueTs <= 0;
+    const price = Number(order.analysisIncome) > 0
+      ? Number(order.analysisIncome)
+      : extractPendapatanValue(order);
+    const template = String(order.template || order.customerTemplate || '').trim();
+    const bahasa = String(order.bahasa || order.customerBahasa || '').trim();
+    const addon = String(order.addon || order.customerAddOn || '').trim();
 
     const updates: Partial<AppState> = {
-      customerName: order.name || '',
-      customerPhone: order.phone || '',
-      customerOrder: order.order || order.jenisTempahan || '',
-      customerJenis: order.jenis || order.urgency || '',
-      customerDue: order.due || '',
+      customerName: order.name || order.customerName || '',
+      customerPhone: order.phone || order.customerPhone || '',
+      customerOrder: order.order || order.jenisTempahan || order.customerOrder || '',
+      customerTemplate: template,
+      template,
+      customerBahasa: bahasa,
+      customerAddOn: addon,
+      customerJenis: order.jenis || order.urgency || order.customerJenis || '',
+      customerDue: order.due || order.customerDue || '',
       mainType: orderType,
-      subType: order.pakej || '',
-      urgency: urgency,
-      dueTimestamp: dueTs === -1 ? Date.now() : dueTs,
+      subType: order.pakej || order.subType || '',
+      urgency,
+      dueTimestamp: dueTs,
       spreadsheetId: order.spreadsheetId || '',
       orderId: order.orderId || '',
       googleSheetLink: order.googleSheetLink || order.link || '',
+      price,
+      itemPrice: price,
+      harga: price,
+      bayaran: price,
       isEditMode: true,
-      isDueInvalid: isDueInvalid,
+      isDueInvalid,
       dashboardFilterMonth: filterMonth,
-      dashboardFilterYear: filterYear
+      dashboardFilterYear: filterYear,
     };
 
     pushView('customer-info', updates);
     setShowInvalidModal(false);
     setSelectedDayKey(null);
   };
-
   const handleDayChartClick = (dayLabel: string) => {
     if (filterYear === 'all' || filterMonth === 'all') return;
     const day = String(dayLabel).padStart(2, '0');
