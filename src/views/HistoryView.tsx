@@ -109,19 +109,6 @@ const parseDueTimestamp = (value: unknown): number => {
   return parseDateStringToTimestamp(value, 0).timestamp;
 };
 
-function contactIssue(value: unknown): 'missing' | 'number' | null {
-  const contact = parsePhoneAndUsername(value);
-  if (!contact.phone) return contact.username ? null : 'missing';
-
-  const digits = contact.phone.replace(/\D/g, '');
-  if (!/^[+\d\s().-]+$/.test(contact.phone) || digits.length < 8 ||
-      digits.length > 15 || /^(\d)\1+$/.test(digits)) return 'number';
-
-  const mobile = digits.match(/^(?:60|0)(1\d+)$/)?.[1];
-  if (mobile && (mobile.length < 9 || mobile.length > 10)) return 'number';
-  return null;
-}
-
 export function HistoryView() {
   const {
     state,
@@ -229,14 +216,6 @@ export function HistoryView() {
     window.addEventListener('sheet-configs-updated', handleSheetConfigRefresh);
     return () => window.removeEventListener('sheet-configs-updated', handleSheetConfigRefresh);
   }, []);
-
-  const [showContactIssues, setShowContactIssues] = useState(false);
-  const contactIssues = useMemo(() => reconcileOrdersByUniqueId(history).flatMap(item => {
-    if (item.state?.isDeleted) return [];
-    const phone = item.state?.customerPhone || item.state?.phone || '';
-    const issue = contactIssue(phone);
-    return issue ? [{ item, phone, issue }] : [];
-  }), [history]);
 
   const localizedHistoryItems = useMemo(() => {
     const deliveredSince = new Date(currentTime);
@@ -1376,45 +1355,6 @@ export function HistoryView() {
         </div>
         {activeTab === 'local' && (
           <div className="space-y-4">
-        <button type="button" onClick={() => setShowContactIssues(true)}
-          className="self-start rounded-xl border border-border bg-surface px-3 py-2 text-sm font-bold text-text">
-          {appLanguage === 'ms' ? 'Semak Nombor Telefon' : 'Review Phone Numbers'} ({contactIssues.length})
-        </button>
-      {showContactIssues && createPortal(
-        <div className="fixed inset-0 z-[1000] flex items-start justify-center p-4 pt-10">
-          <div className="absolute inset-0 bg-black/60" onClick={() => setShowContactIssues(false)} />
-          <section role="dialog" aria-modal="true" aria-labelledby="contact-review-title"
-            className="relative flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-border bg-surface p-4 shadow-xl">
-            <h3 id="contact-review-title" className="mb-2 font-bold text-text">
-              {appLanguage === 'ms' ? 'Semak Nombor Telefon' : 'Review Phone Numbers'} ({contactIssues.length})
-            </h3>
-            <div className="overflow-y-auto divide-y divide-gray-200">
-              {contactIssues.length === 0 && (
-                <p className="py-3 text-sm text-subtext">
-                  {appLanguage === 'ms' ? 'Tiada maklumat hubungan yang perlu disemak.' : 'No contact details flagged for review.'}
-                </p>
-              )}
-              {contactIssues.map(({ item, phone, issue }) => (
-                <button type="button" key={item.id} onClick={() => { setShowContactIssues(false); loadOrder(item); }}
-                  className="block w-full rounded-lg p-3 text-left hover:bg-primary/10">
-                  <span className="block text-sm font-bold text-text">{item.state?.customerName || item.state?.name || item.state?.orderId || '—'}</span>
-                  <span className="block text-xs text-text">{String(phone || '—')} · {item.state?.customerDue || '—'}</span>
-                  <span className="block text-xs text-subtext">
-                    {issue === 'missing'
-                      ? (appLanguage === 'ms' ? 'Maklumat hubungan kosong' : 'Missing contact details')
-                      : (appLanguage === 'ms' ? 'Nombor telefon perlu disemak' : 'Check phone number format')}
-                  </span>
-                </button>
-              ))}
-            </div>
-            <button type="button" onClick={() => setShowContactIssues(false)}
-              className="mt-3 rounded-xl border border-border px-4 py-2 text-sm font-bold text-text">
-              {appLanguage === 'ms' ? 'Tutup' : 'Close'}
-            </button>
-          </section>
-        </div>, document.body
-      )}
-
             {history.filter(item => !item.state?.isDeleted).length === 0 ? (
               <div className="flex flex-col items-center justify-center py-20 text-subtext space-y-4">
                 <Clock className="w-16 h-16 opacity-50" />
