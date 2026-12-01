@@ -14,6 +14,22 @@ const extractId = (input: string) => {
   return input.trim();
 };
 
+/**
+ * Cloud order IDs are generated as ORD-yyyyMMdd-HHmmss-... . Use that
+ * creation date for analytics when a local history timestamp is unavailable.
+ */
+const getOrderCreatedTimestamp = (orderId: unknown): number | null => {
+  const match = String(orderId || '').match(/^ORD-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/);
+  if (!match) return null;
+
+  const [, year, month, day, hour, minute, second] = match;
+  const timestamp = new Date(
+    Number(year), Number(month) - 1, Number(day),
+    Number(hour), Number(minute), Number(second)
+  ).getTime();
+  return Number.isFinite(timestamp) ? timestamp : null;
+};
+
 interface SafeResponsiveContainerProps {
   children: React.ReactElement;
 }
@@ -214,6 +230,7 @@ export function DashboardView() {
             link: item.state?.orderLink || item.state?.googleSheetLink || '',
             orderId: item.state?.orderId || item.id,
             dueTimestamp: item.state?.dueTimestamp || item.timestamp,
+            orderTimestamp: item.timestamp,
             price: extractPendapatanValue(item)
           }));
     
@@ -242,14 +259,30 @@ export function DashboardView() {
       }
     }
 
-    const filteredOrders = orders.filter(order => {
-      if (filterMonth !== 'all' && filterYear !== 'all') {
-        if (!order.dueTimestamp || order.dueTimestamp === 0) return false;
-        
-        const date = new Date(order.dueTimestamp);
-        const mStr = String(date.getMonth() + 1).padStart(2, '0');
-        if (mStr !== filterMonth) return false;
+    const historyOrderTimestamps = new Map<string, number>();
+    history.forEach(item => {
+      const orderId = item.state?.orderId || item.id;
+      if (orderId && item.timestamp > 0) {
+        historyOrderTimestamps.set(String(orderId), item.timestamp);
       }
+    });
+
+    const getAnalysisTimestamp = (order: any): number | null => {
+      const timestamp = Number(order.orderTimestamp)
+        || historyOrderTimestamps.get(String(order.orderId || ''))
+        || getOrderCreatedTimestamp(order.orderId);
+      return timestamp && timestamp > 0 ? timestamp : null;
+    };
+
+    const filteredOrders = orders.filter(order => {
+      if (filterYear === 'all') return true;
+
+      const timestamp = getAnalysisTimestamp(order);
+      if (timestamp === null) return false;
+
+      const date = new Date(timestamp);
+      if (String(date.getFullYear()) !== filterYear) return false;
+      if (filterMonth !== 'all' && String(date.getMonth() + 1).padStart(2, '0') !== filterMonth) return false;
       return true;
     });
 
@@ -325,9 +358,10 @@ export function DashboardView() {
 
       urgencyCounts.set(urgency, (urgencyCounts.get(urgency) || 0) + 1);
 
-      // Monthly chart aggregation (only if valid date)
-      if (order.dueTimestamp && order.dueTimestamp > 0) {
-        const date = new Date(order.dueTimestamp);
+      // Analytics charts use the order creation date, not its due date.
+      const orderTimestamp = getAnalysisTimestamp(order);
+      if (orderTimestamp !== null) {
+        const date = new Date(orderTimestamp);
         const mStr = String(date.getMonth() + 1).padStart(2, '0');
         const yStr = String(date.getFullYear());
         const dStr = String(date.getDate()).padStart(2, '0');
