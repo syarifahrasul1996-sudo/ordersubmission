@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
   Bell, 
   Check, 
+  Trash2, 
   AlertCircle, 
   Clock, 
   Link as LinkIcon, 
@@ -459,14 +460,17 @@ export function NotificationsDropdown() {
     return list;
   }, [history, remoteReminders, recentSyncedAlerts, myDeviceId, deletedOrderIds, queueSize, drafts, appLanguage, nowTick]);
 
-  const unreadCount = useMemo(() => {
-    return notifications.filter(n => !readIds.includes(n.id)).length;
-  }, [notifications, readIds]);
+  const visibleNotifications = useMemo(
+    () => notifications.filter(n => !readIds.includes(n.id)),
+    [notifications, readIds]
+  );
+  const unreadCount = visibleNotifications.length;
 
-  const handleMarkAllRead = () => {
-    const allIds = notifications.map(n => n.id);
-    if (allIds.length > 0) {
-      markNotificationsRead(allIds, 'read').catch(() => {});
+  const handleClearNotifications = () => {
+    const ids = visibleNotifications.map(n => n.id);
+    if (ids.length > 0) {
+      // Read state syncs across the user's connected devices.
+      markNotificationsRead(ids, 'read').catch(() => {});
     }
   };
 
@@ -563,11 +567,11 @@ export function NotificationsDropdown() {
               {activeTab === 'alerts' && unreadCount > 0 && (
                 <button
                   type="button"
-                  onClick={handleMarkAllRead}
+                  onClick={handleClearNotifications}
                   className="text-[10px] font-bold text-primary hover:underline flex items-center space-x-1 px-1.5 py-1 cursor-pointer"
                 >
-                  <Check className="w-3 h-3" />
-                  <span>{appLanguage === 'ms' ? 'Tanda Dibaca' : 'Mark read'}</span>
+                  <Trash2 className="w-3 h-3" />
+                  <span>{appLanguage === 'ms' ? 'Kosongkan' : 'Clear'}</span>
                 </button>
               )}
 
@@ -625,8 +629,8 @@ export function NotificationsDropdown() {
 
               {/* Notification List */}
               <div className="max-h-[58dvh] sm:max-h-[22rem] overflow-y-auto divide-y divide-gray-100 dark:divide-zinc-800/70">
-                {notifications.length > 0 ? (
-                  notifications.map((item) => {
+                {visibleNotifications.length > 0 ? (
+                  visibleNotifications.map((item) => {
                     const isUnread = !readIds.includes(item.id);
                     const badgeInfo = getSeverityBadge(item.severity);
                     const IconComponent = badgeInfo.icon;
