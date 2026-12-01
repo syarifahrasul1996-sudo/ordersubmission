@@ -12,6 +12,27 @@ export function GeneralFormView() {
       {!isSurat && (
         <section>
           <label className="block text-xs font-black uppercase tracking-widest mb-2 text-gray-400">{appLanguage === 'ms' ? 'Nama Dokumen' : 'Document Name'}</label>
+          {state.mainType === 'Lain-lain' && (
+            <div className="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {['Laporan', 'Invois', 'Sebutharga', 'Resit'].map((documentName) => {
+                const selected = state.customDoc === documentName;
+                return (
+                  <button
+                    key={documentName}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setState(prev => ({ ...prev, customDoc: documentName }))}
+                    className={cn(
+                      'min-h-11 rounded-xl border px-2 text-sm font-bold transition-colors',
+                      selected ? 'border-primary bg-primary text-white' : 'border-gray-200 bg-surface text-text hover:border-primary'
+                    )}
+                  >
+                    {documentName}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <input 
             type="text" 
             maxLength={25} 
