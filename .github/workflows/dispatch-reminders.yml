@@ -1,0 +1,28 @@
+name: Dispatch order reminder pushes
+
+on:
+  schedule:
+    # Avoid running at the start of the hour, when GitHub schedule load is highest.
+    - cron: '3/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch-reminders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Dispatch due order reminders
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "Missing repository secret CRON_SECRET"
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error \
+            --request GET \
+            --header "Authorization: Bearer $CRON_SECRET" \
+            https://ordersubmission.vercel.app/api/cron/dispatch-reminders
