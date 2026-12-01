@@ -20,7 +20,7 @@ import {
 import { useBackgroundSync } from './utils/backgroundSync';
 import { deduplicateHistoryList, smartFetchGoogleScript, normalizeUrgencyForSheet } from './utils';
 import { getOrderDueTimestamp } from './utils/orderWindow';
-import { DEFAULT_SPREADSHEET_ID, mergeRemoteSheetConfigs, resolveSpreadsheetIdForYear } from './utils/cloudConfig';
+import { postToGoogleScript, DEFAULT_SPREADSHEET_ID, mergeRemoteSheetConfigs, resolveSpreadsheetIdForYear } from './utils/cloudConfig';
 
 
 interface AppContextType {
@@ -1029,8 +1029,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     setIsSyncing(true);
-    let remainingQueue = [...queue];
-    let processedCount = 0;
+      let processedCount = 0;
 
     for (let i = 0; i < queue.length; i++) {
       const item = queue[i];
@@ -1040,15 +1039,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        await fetch(item.webhookUrl, {
-          method: 'POST',
-          mode: 'no-cors',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify(item.payload)
-        });
-        remainingQueue = remainingQueue.filter(q => q.uid ? q.uid !== item.uid : q.id !== item.id);
+        const result = await postToGoogleScript(item.webhookUrl, item.payload);
+        if (result?.status !== 'success') continue;
+
+        const currentQueue = JSON.parse(localStorage.getItem('db_offline_sync_queue') || '[]');
+        const remainingQueue = currentQueue.filter((queued: any) =>
+          item.uid ? queued.uid !== item.uid : queued.id !== item.id
+        );
         processedCount++;
-        
+
         if (remainingQueue.length === 0) {
           localStorage.removeItem('db_offline_sync_queue');
         } else {
