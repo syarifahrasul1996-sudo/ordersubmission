@@ -218,10 +218,21 @@ export function HistoryView() {
   }, []);
 
   const localizedHistoryItems = useMemo(() => {
+    const deliveredSince = new Date(currentTime);
+    deliveredSince.setHours(0, 0, 0, 0);
+    deliveredSince.setDate(deliveredSince.getDate() - 7);
+
+    const deliveredUntil = new Date(currentTime);
+    deliveredUntil.setHours(24, 0, 0, 0);
+
     const reconciled = reconcileOrdersByUniqueId(history);
     return reconciled.filter(Boolean).filter((item) => {
       if (item.state?.isDeleted) return false;
-      if (deliveryFilter === 'delivered' && !item.state?.isDelivered) return false;
+      if (deliveryFilter === 'delivered') {
+        const due = getOrderDueTimestamp(item);
+        if (!item.state?.isDelivered || due === null ||
+            due < deliveredSince.getTime() || due >= deliveredUntil.getTime()) return false;
+      }
       if (deliveryFilter === 'pending' && !isActivePendingOrder(item, new Date(currentTime))) return false;
       
       // If pending filter is active, apply sub-time filters
