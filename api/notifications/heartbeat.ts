@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "http";
-import { getDb, getNotificationState, hashId, readBody, sendJson, setCors } from "../_lib/push";
+import { getDb, getNotificationState, hashId, readBody, sendJson, setCors } from "../_lib/push.js";
 
 export default async function handler(req: IncomingMessage & { body?: any }, res: ServerResponse & any) {
   setCors(res);

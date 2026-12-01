@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import { timingSafeEqual } from "node:crypto";
 import type { DocumentReference, Firestore } from "firebase-admin/firestore";
-import { getDb, hashId, saveAlert, sendJson, sendWebPushToAll, setCors } from "../_lib/push";
+import { getDb, hashId, saveAlert, sendJson, sendWebPushToAll, setCors } from "../_lib/push.js";
 
 export const config = { maxDuration: 60 };
 

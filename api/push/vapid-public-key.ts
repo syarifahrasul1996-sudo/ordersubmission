@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "http";
-import { getVapidKeys, sendJson, setCors } from "../_lib/push";
+import { getVapidKeys, sendJson, setCors } from "../_lib/push.js";
 
 export default async function handler(req: IncomingMessage, res: ServerResponse & any) {
   setCors(res);
