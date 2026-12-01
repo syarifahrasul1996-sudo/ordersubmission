@@ -223,6 +223,7 @@ export function DashboardView() {
     });
     
     const monthCounts = new Map<string, number>();
+    const ordersByDay = new Map<string, any[]>();
     for (let i = 1; i <= 12; i++) {
       monthCounts.set(String(i).padStart(2, '0'), 0);
     }
@@ -356,6 +357,8 @@ export function DashboardView() {
         const dStr = String(date.getDate()).padStart(2, '0');
         monthCounts.set(mStr, (monthCounts.get(mStr) || 0) + 1);
         yearCounts.set(yStr, (yearCounts.get(yStr) || 0) + 1);
+        const dayKey = `${yStr}-${mStr}-${dStr}`;
+        ordersByDay.set(dayKey, [...(ordersByDay.get(dayKey) || []), order]);
         if (dayCounts.has(dStr)) {
           dayCounts.set(dStr, (dayCounts.get(dStr) || 0) + 1);
         }
@@ -419,6 +422,7 @@ export function DashboardView() {
       repeatCustomers,
       repeatCustomerRate,
       ordersByMonth: ordersChartData,
+      ordersByDay: Object.fromEntries(ordersByDay.entries()),
       customerTypes,
       typesChart,
       urgencyChart,
@@ -430,6 +434,7 @@ export function DashboardView() {
   }, [remoteOrders, appLanguage, filterYear, filterMonth, annualSheets, history]);
 
   const [showInvalidModal, setShowInvalidModal] = useState(false);
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
 
   const handleOrderClick = (order: any) => {
     // Basic urgency mapping
@@ -466,6 +471,14 @@ export function DashboardView() {
 
     pushView('customer-info', updates);
     setShowInvalidModal(false);
+    setSelectedDayKey(null);
+  };
+
+  const handleDayChartClick = (dayLabel: string) => {
+    if (filterYear === 'all' || filterMonth === 'all') return;
+    const day = String(dayLabel).padStart(2, '0');
+    const key = `${filterYear}-${filterMonth.padStart(2, '0')}-${day}`;
+    if (stats.ordersByDay[key]?.length) setSelectedDayKey(key);
   };
 
   const COLORS = ['#0A84FF', '#34C759', '#FF9F0A', '#FF453A', '#BF5AF2', '#64D2FF'];
@@ -526,6 +539,40 @@ export function DashboardView() {
                 onClick={() => setShowInvalidModal(false)}
                 className="w-full h-11 bg-surface border border-gray-200 text-text font-bold rounded-xl active:scale-95 transition-all text-sm shadow-sm"
               >
+                {appLanguage === 'ms' ? 'Tutup' : 'Close'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedDayKey && (
+        <div className="fixed inset-0 z-[1000] flex items-start justify-center p-4 pt-10 sm:pt-20">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setSelectedDayKey(null)} />
+          <div className="bg-surface w-full max-w-lg rounded-2xl shadow-2xl relative flex flex-col max-h-[85vh] overflow-hidden border border-gray-200">
+            <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-white shrink-0">
+              <h3 className="font-black text-text text-sm">
+                {appLanguage === 'ms' ? 'Order pada ' : 'Orders on '}{selectedDayKey}
+                <span className="ml-2 text-subtext font-semibold">({stats.ordersByDay[selectedDayKey]?.length || 0})</span>
+              </h3>
+              <button type="button" onClick={() => setSelectedDayKey(null)} aria-label={appLanguage === 'ms' ? 'Tutup' : 'Close'} className="p-1.5 hover:bg-gray-100 rounded-lg text-gray-400 transition-colors">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3 overflow-y-auto divide-y divide-gray-100">
+              {(stats.ordersByDay[selectedDayKey] || []).map((order: any, idx: number) => (
+                <button type="button" key={order.orderId || idx} onClick={() => handleOrderClick(order)} className="w-full text-left py-3 px-2 hover:bg-primary/5 rounded-lg transition-colors">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-text truncate">{order.name || (appLanguage === 'ms' ? 'Tanpa nama' : 'Unnamed order')}</span>
+                    <span className="text-[10px] font-bold text-primary bg-primary/10 px-2 py-1 rounded-full shrink-0">{order.jenis || order.urgency || '—'}</span>
+                  </div>
+                  <div className="mt-1 text-xs text-subtext">{order.order || order.jenisTempahan || '—'} · {order.due || '—'}</div>
+                  {order.phone && <div className="mt-0.5 text-[11px] text-subtext">{formatPhoneUniversal(order.phone)}</div>}
+                </button>
+              ))}
+            </div>
+            <div className="p-3 border-t border-gray-100 bg-white shrink-0">
+              <button type="button" onClick={() => setSelectedDayKey(null)} className="w-full h-10 bg-surface border border-gray-200 text-text font-bold rounded-xl text-sm">
                 {appLanguage === 'ms' ? 'Tutup' : 'Close'}
               </button>
             </div>
@@ -663,9 +710,22 @@ export function DashboardView() {
                       ? (appLanguage === 'ms' ? `Order Mengikut Bulan (${filterYear})` : `Orders By Month (${filterYear})`)
                       : (appLanguage === 'ms' ? `Order Mengikut Hari (${stats.months[parseInt(filterMonth) - 1]} ${filterYear})` : `Orders By Day (${stats.months[parseInt(filterMonth) - 1]} ${filterYear})`)}
                 </h3>
+                {filterYear !== 'all' && filterMonth !== 'all' && (
+                  <p className="text-[10px] text-subtext -mt-3 mb-2">
+                    {appLanguage === 'ms' ? 'Klik pada hari untuk lihat senarai order.' : 'Click a day to view its orders.'}
+                  </p>
+                )}
                 <div className="h-[200px] w-full">
                   <SafeResponsiveContainer>
-                    <LineChart data={stats.ordersByMonth} margin={{ top: 20, right: 10, left: -20, bottom: 0 }}>
+                    <LineChart
+                      data={stats.ordersByMonth}
+                      margin={{ top: 20, right: 10, left: -20, bottom: 0 }}
+                      onClick={(chartState: any) => {
+                        if (chartState?.activeLabel !== undefined) {
+                          handleDayChartClick(String(chartState.activeLabel));
+                        }
+                      }}
+                    >
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
                       <XAxis dataKey="name" tick={{fontSize: 10}} tickLine={false} axisLine={false} />
                       <YAxis tick={{fontSize: 10}} tickLine={false} axisLine={false} allowDecimals={false} />
