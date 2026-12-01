@@ -16,7 +16,7 @@ type AnnualSheet = {
 function normalizeSpreadsheetId(value: unknown): string {
   if (typeof value !== "string") return "";
   const input = value.trim();
-  const urlMatch = input.match(/docs\\.google\\.com\\/spreadsheets\\/d\\/([A-Za-z0-9_-]+)/);
+  const urlMatch = input.match(/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/);
   const id = urlMatch ? urlMatch[1] : input;
   return /^[A-Za-z0-9_-]{1,200}$/.test(id) ? id : "";
 }
@@ -43,7 +43,7 @@ function sanitizeConfigs(body: Record<string, any>): { annualSheets: AnnualSheet
     const year = String(item.year || "").trim();
     const spreadsheetId = normalizeSpreadsheetId(item.spreadsheetId);
     const scriptUrl = normalizeScriptUrl(item.scriptUrl);
-    if (!/^\\d{4}$/.test(year) || seenYears.has(year)) return null;
+    if (!/^\d{4}$/.test(year) || seenYears.has(year)) return null;
     if (item.spreadsheetId && !spreadsheetId) return null;
     if (item.scriptUrl && !scriptUrl) return null;
     seenYears.add(year);
