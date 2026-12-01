@@ -263,35 +263,24 @@ export async function postToGoogleScript<T = { status: string; message?: string;
   const secret = getScriptSecret();
   const bodyPayload = secret && !payload.secret ? { ...payload, secret } : payload;
 
-  try {
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
-      },
-      body: JSON.stringify(bodyPayload),
-    });
-
-    if (resp.ok) {
-      const text = await resp.text();
-      try {
-        return JSON.parse(text) as T;
-      } catch {
-        return { status: 'sent_unverified' } as T;
-      }
-    }
-  } catch {
-    // Fallback to no-cors when Apps Script redirects strip CORS headers
+  const relay = await fetch('/api/sheet-request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, payload: bodyPayload }),
+    signal: AbortSignal.timeout(50000),
+  });
+  if (relay.status !== 404) {
+    const result = await relay.json();
+    if (!relay.ok) throw new Error(result.error || 'Google Sheet save failed');
+    return result as T;
   }
 
-  await fetch(url, {
+  // Local development uses a direct request when the Vercel route is absent.
+  const response = await fetch(url, {
     method: 'POST',
-    mode: 'no-cors',
-    headers: {
-      'Content-Type': 'text/plain;charset=utf-8',
-    },
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify(bodyPayload),
   });
-
-  return { status: 'sent_unverified' } as T;
+  if (!response.ok) throw new Error(`Apps Script returned HTTP ${response.status}`);
+  return await response.json() as T;
 }
