@@ -64,7 +64,7 @@ async function getFirebasePublicKeys(): Promise<any[]> {
   if (!Array.isArray(data.keys)) throw new Error("Firebase signing keys unavailable");
 
   const cacheControl = response.headers.get("cache-control") || "";
-  const maxAge = Number(cacheControl.match(/max-age=(\\d+)/i)?.[1] || 3600);
+  const maxAge = Number(cacheControl.match(/max-age=(\d+)/i)?.[1] || 3600);
   firebasePublicKeysCache = {
     keys: data.keys,
     expiresAt: Date.now() + Math.max(60, maxAge) * 1000,
@@ -75,7 +75,7 @@ async function getFirebasePublicKeys(): Promise<any[]> {
 export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<FirebaseTokenClaims | null> {
   const rawHeader = req.headers.authorization || req.headers.Authorization;
   const header = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
-  const match = typeof header === "string" ? header.match(/^Bearer\\s+(.+)$/i) : null;
+  const match = typeof header === "string" ? header.match(/^Bearer\s+(.+)$/i) : null;
   if (!match) return null;
 
   try {
