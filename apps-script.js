@@ -648,7 +648,9 @@ function findRowByFallbackKey(sheet, name, phone, due, orderType) {
   };
 
   var normPhone = function(val) {
-    return String(val || "").trim().replace(/[^0-9]/g, "");
+    var contact = String(val || "").trim();
+    if (/[@\p{L}]/u.test(contact)) return contact.toLowerCase();
+    return contact.replace(/[^0-9]/g, "");
   };
 
   var normDue = function(val) {

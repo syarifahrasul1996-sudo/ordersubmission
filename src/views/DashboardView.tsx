@@ -2,7 +2,7 @@ import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react'
 import { useAppContext } from '../AppContext';
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LabelList, CartesianGrid } from 'recharts';
 import { RefreshCcw, AlertCircle, Clock, X, ChevronDown } from 'lucide-react';
-import { calculateDeadline, generateMessages, parseDateStringToTimestamp, extractPendapatanValue, smartFetchGoogleScript, isWhatsAppUsername, formatPhoneUniversal, parsePhoneAndUsername } from '../utils';
+import { calculateDeadline, generateMessages, parseDateStringToTimestamp, extractPendapatanValue, smartFetchGoogleScript, normalizePhoneDigits, preserveContactUsername, formatPhoneUniversal, parsePhoneAndUsername } from '../utils';
 import { getAnnualSheets, getGlobalScriptUrl, isValidAppsScriptUrl } from '../utils/cloudConfig';
 import { AppState } from '../types';
 
@@ -267,7 +267,8 @@ export function DashboardView() {
     const orderKeysBySignature = new Map<string, string>();
     const signatureFor = (order: any) => {
       const name = String(order.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
-      const phone = String(order.phone || '').replace(/\D/g, '');
+      const contact = parsePhoneAndUsername(order.phone);
+      const phone = contact.phone ? normalizePhoneDigits(contact.phone) : contact.username.toLowerCase();
       const type = String(order.order || order.jenisTempahan || '').trim().toLowerCase();
       const due = String(order.due || '').trim().toLowerCase();
       if (!name && !phone) return '';
@@ -293,6 +294,7 @@ export function DashboardView() {
             order[field] = local[field];
           }
         });
+        order.phone = preserveContactUsername(remote.phone, local.phone) || order.phone;
         if (!(Number(order.dueTimestamp) > 0) && Number(local.dueTimestamp) > 0) {
           order.dueTimestamp = local.dueTimestamp;
         }

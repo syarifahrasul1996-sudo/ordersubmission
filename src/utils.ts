@@ -272,6 +272,18 @@ export function parsePhoneAndUsername(input?: any): ParsedPhoneAndUsername {
   return { phone: clean, username: '', isPlaceholder: false, raw };
 }
 
+export function preserveContactUsername(incoming: unknown, existing: unknown): string {
+  const next = parsePhoneAndUsername(incoming);
+  const previous = parsePhoneAndUsername(existing);
+  if (!previous.username || next.username || next.isPlaceholder) return next.raw;
+  if (!next.phone) return previous.raw;
+
+  if (!previous.phone || normalizePhoneDigits(next.phone) === normalizePhoneDigits(previous.phone)) {
+    return formatPhoneUniversal(next.phone) + ' (' + previous.username + ')';
+  }
+  return next.raw;
+}
+
 export function isWhatsAppUsername(val?: any): boolean {
   if (!val) return false;
   const parsed = parsePhoneAndUsername(val);
@@ -734,7 +746,7 @@ function mergeOrderRecords<T extends OrderHistoryItem = OrderHistoryItem>(a: T, 
     orderLink: validLink,
     googleSheetLink: validLink,
     customerName: bState.customerName || aState.customerName || '',
-    customerPhone: bState.customerPhone || aState.customerPhone || '',
+    customerPhone: preserveContactUsername(bState.customerPhone || bState.phone, aState.customerPhone || aState.phone) || aState.customerPhone || aState.phone || '',
     mainType: bState.mainType || aState.mainType || parseMainType(bState.customerOrder || aState.customerOrder),
     customerOrder: bState.customerOrder || aState.customerOrder || bState.mainType || aState.mainType || 'Resume',
     dueTimestamp: bState.dueTimestamp || aState.dueTimestamp || 0,

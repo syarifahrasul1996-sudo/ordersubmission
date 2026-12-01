@@ -4,7 +4,7 @@ import { AppState, INITIAL_STATE } from '../types';
 import { cn } from '../cn';
 import { Clock, Trash2, Calendar, AlertCircle, RefreshCcw, Save, Bell, Check, Search, Database, Phone, Settings, ChevronDown, ChevronUp, Link, X, ArrowRight, Zap, Code, ExternalLink } from 'lucide-react';
 import { useAppContext } from '../AppContext';
-import { formatPhoneUniversal, getWhatsAppLink, isWhatsAppUsername, parsePhoneAndUsername, parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, parseMainType, deduplicateHistoryList, reconcileOrdersByUniqueId, extractPendapatanValue, smartFetchGoogleScript } from '../utils';
+import { formatPhoneUniversal, getWhatsAppLink, preserveContactUsername, parsePhoneAndUsername, parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, parseMainType, deduplicateHistoryList, reconcileOrdersByUniqueId, extractPendapatanValue, smartFetchGoogleScript } from '../utils';
 import { getOrderDueTimestamp, isActivePendingOrder } from '../utils/orderWindow';
 import {
   getAnnualSheets,
@@ -743,10 +743,9 @@ export function HistoryView() {
               }
 
               const localState: Partial<AppState> = existingItem.state || {};
-              const localContact = String(localState.customerPhone || localState.phone || '').trim();
-              if (!String(newState.customerPhone ?? '').trim() && isWhatsAppUsername(localContact)) {
-                newState.customerPhone = localContact;
-              }
+              newState.customerPhone = preserveContactUsername(
+                newState.customerPhone, localState.customerPhone || localState.phone
+              );
 
               const hasDiff =
                 String(localState.orderId || '') !== generatedOrderId ||
