@@ -19,7 +19,7 @@ const extractId = (input: string) => {
  * calendar date on which work began: due date minus the selected urgency.
  */
 const getUrgencyLeadHours = (order: any): number => {
-  const urgency = String(order.jenis || order.urgency || '')
+  const urgency = String(order.jenis || order.urgency || order.customerJenis || order.pakej || '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z]/g, '');
@@ -30,11 +30,11 @@ const getUrgencyLeadHours = (order: any): number => {
   if (urgency.includes('noturgent') || urgency.includes('takurgent') ||
       urgency.includes('tidakurgent') || urgency.includes('normal') ||
       urgency.includes('standard')) return 72;
+  if (urgency.includes('semi')) return 48;
   if (urgency.includes('super')) {
     // UrgencyGrid uses 1 hour for edits/other orders, 2 hours for new resumes.
     return orderType.includes('resume') && !orderType.includes('edit') ? 2 : 1;
   }
-  if (urgency.includes('semi')) return 48;
   if (urgency.includes('urgent')) return 24;
   return 72;
 };
@@ -186,31 +186,113 @@ export function DashboardView() {
     }
   }, [annualSheets, appLanguage, globalScriptUrl]);
 
+  const historyRefreshKey = useMemo(
+    () => history.map((item) => [
+      item.id,
+      item.state?.orderId,
+      item.state?.customerName,
+      item.state?.customerPhone,
+      item.state?.customerOrder,
+      item.state?.customerTemplate,
+      item.state?.customerJenis,
+      item.state?.customerDue,
+      item.state?.dueTimestamp,
+      item.state?.isDeleted,
+    ].map((value) => String(value ?? '')).join(':')).join('|'),
+    [history]
+  );
+
   useEffect(() => {
-    fetchDashboardOrders();
+    const timer = window.setTimeout(() => fetchDashboardOrders(), 900);
+    return () => window.clearTimeout(timer);
+  }, [fetchDashboardOrders, historyRefreshKey]);
+
+  useEffect(() => {
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') fetchDashboardOrders();
+    };
+    window.addEventListener('focus', refreshWhenVisible);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.removeEventListener('focus', refreshWhenVisible);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
   }, [fetchDashboardOrders]);
 
   const stats = useMemo(() => {
-    const orders = remoteOrders.length > 0 
-      ? remoteOrders 
-      : history
-          .filter(item => !item.state?.isDeleted)
-          .map(item => ({
-            ...item.state,
-            name: item.state?.customerName || item.state?.name || '',
-            phone: item.state?.customerPhone || item.state?.phone || '',
-            order: item.state?.customerOrder || item.state?.mainType || '',
-            template: item.state?.customerTemplate || item.state?.template || '',
-            bahasa: item.state?.customerBahasa || '',
-            addon: item.state?.customerAddOn || '',
-            jenis: item.state?.customerJenis || '',
-            due: item.state?.customerDue || '',
-            link: item.state?.orderLink || item.state?.googleSheetLink || '',
-            orderId: item.state?.orderId || item.id,
-            dueTimestamp: item.state?.dueTimestamp || item.timestamp,
-            orderTimestamp: item.timestamp,
-            price: extractPendapatanValue(item)
-          }));
+    const localOrders = history
+      .filter((item) => !item.state?.isDeleted)
+      .map((item) => ({
+        ...item.state,
+        name: item.state?.customerName || item.state?.name || '',
+        phone: item.state?.customerPhone || item.state?.phone || '',
+        order: item.state?.customerOrder || item.state?.mainType || '',
+        template: item.state?.customerTemplate || item.state?.template || '',
+        bahasa: item.state?.customerBahasa || '',
+        addon: item.state?.customerAddOn || '',
+        jenis: item.state?.customerJenis || item.state?.urgency || '',
+        due: item.state?.customerDue || '',
+        link: item.state?.orderLink || item.state?.googleSheetLink || '',
+        orderId: item.state?.orderId || item.id,
+        // item.timestamp is the local creation time, not the due date.
+        dueTimestamp: item.state?.dueTimestamp || 0,
+        orderTimestamp: item.timestamp,
+        price: extractPendapatanValue(item),
+      }));
+
+    const ordersByIdentity = new Map<string, any>();
+    const orderKeysBySignature = new Map<string, string>();
+    const identityParts = (order: any) => {
+      const name = String(order.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const phone = String(order.phone || '').replace(/\D/g, '');
+      const type = String(order.order || order.jenisTempahan || '').trim().toLowerCase();
+      const due = String(order.due || '').trim().toLowerCase();
+      return { name, phone, type, due };
+    };
+    const signatureFor = (order: any) => {
+      const parts = identityParts(order);
+      if (!parts.name && !parts.phone) return '';
+      return [parts.phone, parts.name, parts.type, parts.due].join('|');
+    };
+    const keyFor = (order: any, signature: string) => {
+      const id = String(order.orderId || '').trim();
+      return id ? 'id:' + id : signature ? 'sig:' + signature : '';
+    };
+    const addOrMergeOrder = (incoming: any, isLocal: boolean) => {
+      const signature = signatureFor(incoming);
+      const identityKey = keyFor(incoming, signature);
+      if (!identityKey) return;
+
+      const signatureKey = signature ? orderKeysBySignature.get(signature) : undefined;
+      const existingKey = ordersByIdentity.has(identityKey) ? identityKey : signatureKey;
+      if (existingKey && ordersByIdentity.has(existingKey)) {
+        const existing = ordersByIdentity.get(existingKey);
+        const remote = isLocal ? existing : incoming;
+        const local = isLocal ? incoming : existing;
+        const merged = { ...local, ...remote };
+        ['name', 'phone', 'order', 'template', 'bahasa', 'addon', 'jenis', 'due', 'link', 'orderId', 'price', 'bayaran'].forEach((field) => {
+          if ((merged[field] === undefined || merged[field] === null || String(merged[field]).trim() === '') &&
+              local[field] !== undefined && local[field] !== null && String(local[field]).trim() !== '') {
+            merged[field] = local[field];
+          }
+        });
+        if (!(Number(merged.dueTimestamp) > 0) && Number(local.dueTimestamp) > 0) {
+          merged.dueTimestamp = local.dueTimestamp;
+        }
+        ordersByIdentity.set(existingKey, merged);
+        if (signature) orderKeysBySignature.set(signature, existingKey);
+        const mergedId = String(merged.orderId || '').trim();
+        if (mergedId) ordersByIdentity.set('id:' + mergedId, merged);
+        return;
+      }
+
+      ordersByIdentity.set(identityKey, incoming);
+      if (signature) orderKeysBySignature.set(signature, identityKey);
+    };
+
+    remoteOrders.forEach((order) => addOrMergeOrder(order, false));
+    localOrders.forEach((order) => addOrMergeOrder(order, true));
+    const orders = Array.from(new Set(ordersByIdentity.values()));
     
     const availableYearsSet = new Set<string>(annualSheets.filter((s:any) => s.year).map((s:any) => s.year));
     if (filterYear !== 'all' && !availableYearsSet.has(filterYear)) {
@@ -253,20 +335,26 @@ export function DashboardView() {
     const getAnalysisTimestamp = (order: any): number | null => {
       const orderId = String(order.orderId || '').trim();
       const localState = historyOrderStates.get(orderId);
+      const parsedDue = parseDateStringToTimestamp(String(order.due || ''), 0).timestamp;
+      const parsedLocalDue = parseDateStringToTimestamp(String(localState?.customerDue || ''), 0).timestamp;
       const remoteDue = Number(order.dueTimestamp);
       const localDue = Number(localState?.dueTimestamp);
-      const parsedDue = parseDateStringToTimestamp(
-        String(order.due || localState?.customerDue || ''),
-        0
-      ).timestamp;
-      const dueTimestamp = remoteDue > 0 ? remoteDue : localDue > 0 ? localDue : parsedDue;
+      const dueTimestamp = parsedDue > 0
+        ? parsedDue
+        : remoteDue > 0
+          ? remoteDue
+          : localDue > 0
+            ? localDue
+            : parsedLocalDue;
       if (!Number.isFinite(dueTimestamp) || dueTimestamp <= 0) return null;
 
-      const leadHours = getUrgencyLeadHours(order);
+      const leadHours = getUrgencyLeadHours({
+        ...order,
+        jenis: order.jenis || localState?.customerJenis || localState?.urgency,
+      });
       const analysisTimestamp = dueTimestamp - leadHours * 60 * 60 * 1000;
       return analysisTimestamp > 0 ? analysisTimestamp : null;
     };
-
     const invalidOrdersList = orders.filter(order => getAnalysisTimestamp(order) === null);
     const invalidDatesCount = invalidOrdersList.length;
 
@@ -585,7 +673,11 @@ export function DashboardView() {
                     <span className="text-sm font-bold text-text truncate">{order.name || (appLanguage === 'ms' ? 'Tanpa nama' : 'Unnamed order')}</span>
                     <span className="text-[10px] font-bold text-primary bg-primary/10 px-2 py-1 rounded-full shrink-0">{order.jenis || order.urgency || '—'}</span>
                   </div>
-                  <div className="mt-1 text-xs text-subtext">{order.order || order.jenisTempahan || '—'} · {order.due || '—'}</div>
+                  <div className="mt-1 text-xs text-subtext">
+                    {order.order || order.jenisTempahan || '—'}
+                    {order.template ? ` · ${order.template}` : ''}
+                    {' · '}{order.due || '—'}
+                  </div>
                   <div className="mt-1 text-xs font-bold text-emerald-600 dark:text-emerald-400">
                     {appLanguage === 'ms' ? 'Harga: ' : 'Price: '}
                     {Number(order.analysisIncome) > 0 ? `RM ${Number(order.analysisIncome).toFixed(2)}` : '—'}
