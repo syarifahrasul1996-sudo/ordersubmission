@@ -15,22 +15,18 @@ const extractId = (input: string) => {
 };
 
 /**
- * Client-created order IDs include the real order creation time. Apps Script
- * adds an 8-character suffix when upgrading legacy IDs; that timestamp is the
- * migration time, so it must not be used as the order creation date.
+ * Convert the order's urgency into the lead time used by the order form.
+ * Super Urgent is 2 hours for new Resume orders and 1 hour for other types.
  */
-const getOrderCreatedTimestamp = (orderId: unknown): number | null => {
-  const match = String(orderId || '').trim().match(
-    /^ORD-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-([A-F0-9]{8}))?$/i
-  );
-  if (!match || match[7]) return null;
-
-  const [, year, month, day, hour, minute, second] = match;
-  const timestamp = new Date(
-    Number(year), Number(month) - 1, Number(day),
-    Number(hour), Number(minute), Number(second)
-  ).getTime();
-  return Number.isFinite(timestamp) ? timestamp : null;
+const getUrgencyLeadHours = (order: any): number => {
+  const urgency = String(order.jenis || order.urgency || '').trim().toLowerCase();
+  if (urgency.includes('super')) {
+    const orderType = String(order.order || order.mainType || order.jenisTempahan || '').trim().toLowerCase();
+    return orderType.includes('resume') ? 2 : 1;
+  }
+  if (urgency.includes('semi')) return 48;
+  if (urgency.includes('urgent')) return 24;
+  return 72;
 };
 
 interface SafeResponsiveContainerProps {
@@ -231,19 +227,33 @@ export function DashboardView() {
       }
     }
 
-    const historyOrderTimestamps = new Map<string, number>();
+    const historyOrderStates = new Map<string, any>();
     history.forEach(item => {
-      const orderId = item.state?.orderId || item.id;
-      if (orderId && item.timestamp > 0) {
-        historyOrderTimestamps.set(String(orderId), item.timestamp);
+      const orderId = String(item.state?.orderId || item.id || '').trim();
+      if (orderId && item.state) {
+        historyOrderStates.set(orderId, item.state);
       }
     });
 
+    // Analysis date is the estimated work start: due date minus urgency lead time.
     const getAnalysisTimestamp = (order: any): number | null => {
-      const timestamp = Number(order.orderTimestamp)
-        || historyOrderTimestamps.get(String(order.orderId || ''))
-        || getOrderCreatedTimestamp(order.orderId);
-      return timestamp && timestamp > 0 ? timestamp : null;
+      const orderId = String(order.orderId || '').trim();
+      const localState = historyOrderStates.get(orderId);
+      const remoteDue = Number(order.dueTimestamp);
+      const localDue = Number(localState?.dueTimestamp);
+      const parsedDue = parseDateStringToTimestamp(
+        String(order.due || localState?.customerDue || ''),
+        0
+      ).timestamp;
+      const dueTimestamp = remoteDue > 0 ? remoteDue : localDue > 0 ? localDue : parsedDue;
+      if (!Number.isFinite(dueTimestamp) || dueTimestamp <= 0) return null;
+
+      const storedLeadHours = Number(localState?.baseHours);
+      const leadHours = Number.isFinite(storedLeadHours) && storedLeadHours > 0
+        ? storedLeadHours
+        : getUrgencyLeadHours(order);
+      const analysisTimestamp = dueTimestamp - leadHours * 60 * 60 * 1000;
+      return analysisTimestamp > 0 ? analysisTimestamp : null;
     };
 
     const invalidOrdersList = orders.filter(order => getAnalysisTimestamp(order) === null);
