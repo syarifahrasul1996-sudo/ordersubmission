@@ -15,12 +15,15 @@ const extractId = (input: string) => {
 };
 
 /**
- * Cloud order IDs are generated as ORD-yyyyMMdd-HHmmss-... . Use that
- * creation date for analytics when a local history timestamp is unavailable.
+ * Client-created order IDs include the real order creation time. Apps Script
+ * adds an 8-character suffix when upgrading legacy IDs; that timestamp is the
+ * migration time, so it must not be used as the order creation date.
  */
 const getOrderCreatedTimestamp = (orderId: unknown): number | null => {
-  const match = String(orderId || '').match(/^ORD-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/);
-  if (!match) return null;
+  const match = String(orderId || '').trim().match(
+    /^ORD-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-([A-F0-9]{8}))?$/i
+  );
+  if (!match || match[7]) return null;
 
   const [, year, month, day, hour, minute, second] = match;
   const timestamp = new Date(
@@ -243,6 +246,9 @@ export function DashboardView() {
       return timestamp && timestamp > 0 ? timestamp : null;
     };
 
+    const invalidOrdersList = orders.filter(order => getAnalysisTimestamp(order) === null);
+    const invalidDatesCount = invalidOrdersList.length;
+
     const filteredOrders = orders.filter(order => {
       if (filterYear === 'all') return true;
 
@@ -261,9 +267,6 @@ export function DashboardView() {
     const typeCounts = new Map<string, number>();
     const urgencyCounts = new Map<string, number>();
     
-    let invalidDatesCount = 0;
-    const invalidOrdersList: any[] = [];
-
     // Create a lookup map for local history prices
     const historyPrices = new Map<string, number>();
     history.forEach(item => {
@@ -339,9 +342,6 @@ export function DashboardView() {
         if (dayCounts.has(dStr)) {
           dayCounts.set(dStr, (dayCounts.get(dStr) || 0) + 1);
         }
-      } else {
-        invalidDatesCount++;
-        invalidOrdersList.push(order);
       }
     });
 
