@@ -14,7 +14,7 @@ export function GeneralFormView() {
           <label className="block text-xs font-black uppercase tracking-widest mb-2 text-gray-400">{appLanguage === 'ms' ? 'Nama Dokumen' : 'Document Name'}</label>
           {state.mainType === 'Lain-lain' && (
             <div className="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {['Laporan', 'Invois', 'Sebutharga', 'Resit'].map((documentName) => {
+              {['Laporan', 'Invois', 'Sebutharga', 'Fail'].map((documentName) => {
                 const selected = state.customDoc === documentName;
                 return (
                   <button
