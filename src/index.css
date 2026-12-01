@@ -27,9 +27,9 @@
 @layer base {
   .dark {
     /* Mappings for explicit utility colors that were hardcoded */
-    --color-gray-50: #2C2C2E;
-    --color-gray-100: #38383A;
-    --color-gray-200: #48484A;
+    --color-gray-50: #353942;
+    --color-gray-100: #3C414C;
+    --color-gray-200: #525866;
     --color-gray-300: #636366;
     --color-gray-400: #8E8E93;
     --color-gray-500: #AEAEB2;
@@ -72,19 +72,19 @@
     --color-green-600: #34C759;
     
     /* Standard logical colors */
-    --color-background: #000000;
-    --color-surface: #1C1C1E;
+    --color-background: #202228;
+    --color-surface: #30333B;
     --color-text: #FFFFFF;
-    --color-subtext: #A1A1A6;
-    --color-border: #38383A;
+    --color-subtext: #BFC3CE;
+    --color-border: #525866;
   }
 }
 
 body.dark-theme-active .bg-white {
-  background-color: #2C2C2E;
+  background-color: #393D47;
 }
 body.dark-theme-active .bg-white\/50 {
-  background-color: rgba(44, 44, 46, 0.5);
+  background-color: rgb(57 61 71 / 75%);
 }
 body.dark-theme-active .bg-white\/20 {
   background-color: rgba(255, 255, 255, 0.15);
@@ -105,7 +105,8 @@ body {
 }
 
 body.dark-theme-active {
-  background-color: #000000;
+  background-color: #202228;
+  color-scheme: dark;
 }
 
 :root {
