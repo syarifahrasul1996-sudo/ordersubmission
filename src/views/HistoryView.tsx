@@ -18,6 +18,8 @@ import {
   extractSpreadsheetId as extractSheetIdUtil,
   getSpreadsheetUrl,
   syncSheetConfigsToServer,
+  fetchSheetConfigsFromServer,
+  mergeRemoteSheetConfigs,
 } from '../utils/cloudConfig';
 import {
   getCurrentFirebaseUser,
@@ -185,6 +187,16 @@ export function HistoryView() {
   useEffect(() => {
     return subscribeToFirebaseAuth((u) => setFirebaseUser(u));
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!firebaseUser) return () => { cancelled = true; };
+
+    fetchSheetConfigsFromServer().then((remote) => {
+      if (!cancelled && remote) mergeRemoteSheetConfigs(remote);
+    });
+    return () => { cancelled = true; };
+  }, [firebaseUser]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -2162,22 +2174,31 @@ export function HistoryView() {
 
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   safeSetLocalStorageJSON('db_annual_sheets', annualSheets);
                   persistGlobalScriptUrl(globalScriptUrl);
                   persistScriptSecret(scriptSecret);
-                  syncSheetConfigsToServer(annualSheets, globalScriptUrl);
-                  // Save and sync with context state
+                  window.dispatchEvent(new CustomEvent('sheet-configs-updated'));
+
                   const firstActive = annualSheets.find(s => s.spreadsheetId !== '');
                   if (firstActive) {
                     updateOrderHistoryState({ spreadsheetId: extractSheetIdUtil(firstActive.spreadsheetId) });
                   }
-                  setAlertMsg({
-                    type: 'success',
-                    message: appLanguage === 'ms' 
-                      ? 'Konfigurasi pautan database tahunan berjaya disimpan!' 
-                      : 'Annual database configurations successfully saved!'
-                  });
+
+                  const synced = await syncSheetConfigsToServer(annualSheets, globalScriptUrl);
+                  setAlertMsg(synced
+                    ? {
+                        type: 'success',
+                        message: appLanguage === 'ms'
+                          ? 'Konfigurasi pautan database berjaya disimpan dan disegerakkan.'
+                          : 'Database settings saved and synced across devices.'
+                      }
+                    : {
+                        type: 'error',
+                        message: appLanguage === 'ms'
+                          ? 'Tetapan disimpan pada peranti ini sahaja. Log masuk Google dan cuba simpan semula untuk penyegerakan.'
+                          : 'Settings were saved on this device only. Sign in with Google and save again to sync across devices.'
+                      });
                   setShowDbSettings(false);
                   handleGlobalSync(true);
                 }}
