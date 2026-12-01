@@ -106,7 +106,7 @@ export function isOrderInsideActiveWindow(
  */
 export function isActivePendingOrder(
   item: OrderHistoryItem,
-  _referenceDate: Date = new Date()
+  referenceDate: Date = new Date()
 ): boolean {
   if (!item?.state) {
     return false;
@@ -119,7 +119,7 @@ export function isActivePendingOrder(
     return false;
   }
 
-  return true;
+  return isOrderInsideActiveWindow(item, referenceDate);
 }
 
 export function removeStalePendingOrders(
