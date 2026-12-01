@@ -129,7 +129,8 @@ export function DashboardView() {
       const url = new URL(scriptUrl);
       url.searchParams.set('action', 'get_dashboard_orders');
       url.searchParams.set('spreadsheetId', spreadsheetId);
-      // The dashboard endpoint returns all tabs in the workbook.
+      // Existing Apps Script deployments can use the requested year to select tabs.
+      url.searchParams.set('year', sheet.year);
       if (!sources.has(url.href)) sources.set(url.href, { spreadsheetId, year: sheet.year });
     }
 
@@ -198,9 +199,12 @@ export function DashboardView() {
 
     if (version !== refreshVersion.current) return;
     if (results.every(Boolean)) setLastUpdated(Date.now());
-    else setError(appLanguage === 'ms'
-      ? 'Sebahagian data Google Sheet gagal dimuat semula.'
-      : 'Some Google Sheet data could not be refreshed.');
+    else {
+      const failedYears = [...new Set(refresh.filter((_, index) => !results[index]).map(([, source]) => source.year))].join(', ');
+      setError(appLanguage === 'ms'
+        ? `Data Google Sheet gagal dimuat semula untuk tahun ${failedYears}. Jumlah mungkin tidak lengkap.`
+        : `Google Sheet data could not be refreshed for ${failedYears}. Totals may be incomplete.`);
+    }
     setIsLoading(false);
   }, [annualSheets, appLanguage, globalScriptUrl]);
 
