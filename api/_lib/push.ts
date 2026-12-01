@@ -52,7 +52,7 @@ export function getDb(): Firestore {
 export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<DecodedIdToken | null> {
   const rawHeader = req.headers.authorization || req.headers.Authorization;
   const header = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
-  const match = typeof header === "string" ? header.match(/^Bearer\\s+(.+)$/i) : null;
+  const match = typeof header === "string" ? header.match(/^Bearer\s+(.+)$/i) : null;
   if (!match) return null;
 
   try {
