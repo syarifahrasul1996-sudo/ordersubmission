@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { useAppContext } from '../AppContext';
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LabelList, CartesianGrid } from 'recharts';
 import { RefreshCcw, AlertCircle, Clock, X, ChevronDown } from 'lucide-react';
@@ -106,111 +106,80 @@ export function DashboardView() {
     return () => window.removeEventListener('sheet-configs-updated', refreshConfigs);
   }, []);
 
-  const fetchDashboardOrders = async (year: string) => {
+  const fetchDashboardOrders = useCallback(async () => {
     setIsLoading(true);
     setError(null);
 
-    if (year === 'all') {
-      const activeConfigs = annualSheets.filter(
-        (s: any) =>
-          s.year &&
-          s.spreadsheetId?.trim() !== '' &&
-          isValidAppsScriptUrl(s.scriptUrl?.trim() || globalScriptUrl)
-      );
-      if (activeConfigs.length === 0) {
-        setRemoteOrders([]);
-        setError(appLanguage === 'ms' 
-          ? `Tiada Database Cloud / URL Apps Script dikonfigurasikan. Sila tetapkan di Sejarah > Tetapan.`
-          : `No Cloud Database / Apps Script URL configured. Please configure in History > Settings.`
-        );
-        setIsLoading(false);
-        return;
-      }
+    // Orders are stored in the annual workbook for their due date, but analysis
+    // groups them by creation date. Read every configured workbook first, then
+    // apply the selected creation year/month in the stats calculation below.
+    const activeConfigs = annualSheets.filter(
+      (sheet: any) =>
+        sheet.year &&
+        sheet.spreadsheetId?.trim() !== '' &&
+        isValidAppsScriptUrl(sheet.scriptUrl?.trim() || globalScriptUrl)
+    );
 
-      try {
-        const fetchPromises = activeConfigs.map(async (sheetConfig: any) => {
-          try {
-            const sId = extractId(sheetConfig.spreadsheetId);
-            const sUrl = sheetConfig.scriptUrl?.trim() || globalScriptUrl;
-            const url = new URL(sUrl);
-
-            url.searchParams.append('action', 'get_dashboard_orders');
-            url.searchParams.append('spreadsheetId', sId);
-            url.searchParams.append('year', sheetConfig.year);
-
-            const data = await smartFetchGoogleScript(url);
-            if (data && data.status === 'success' && Array.isArray(data.orders)) {
-              return data.orders.map((o: any) => ({ ...o, spreadsheetId: sId }));
-            }
-          } catch (e) {
-            console.warn(`Failed to fetch dashboard orders for ${sheetConfig.year}:`, e);
-          }
-          return [];
-        });
-
-        const results = await Promise.all(fetchPromises);
-        setRemoteOrders(results.flat());
-        setLastUpdated(Date.now());
-      } catch (err: any) {
-        console.warn('All-time fetch failed:', err);
-        setError(appLanguage === 'ms' ? `Ralat mendapatkan data: ${err.message}` : `Failed to fetch data: ${err.message}`);
-      } finally {
-        setIsLoading(false);
-      }
-      return;
-    }
-
-    const sheetConfig = annualSheets.find((s: any) => s.year === year && s.spreadsheetId?.trim() !== '');
-    if (!sheetConfig) {
+    if (activeConfigs.length === 0) {
       setRemoteOrders([]);
-      setError(appLanguage === 'ms' 
-        ? `Tiada Database Cloud dikonfigurasikan untuk tahun ${year}. Sila tetapkan di Sejarah > Tetapan.`
-        : `No Cloud Database configured for year ${year}. Please configure in History > Settings.`
+      setError(appLanguage === 'ms'
+        ? 'Tiada Database Cloud / URL Apps Script dikonfigurasikan. Sila tetapkan di Sejarah > Tetapan.'
+        : 'No Cloud Database / Apps Script URL configured. Please configure in History > Settings.'
       );
       setIsLoading(false);
       return;
     }
 
-    const sId = extractId(sheetConfig.spreadsheetId);
-    const sUrl = sheetConfig.scriptUrl?.trim() || globalScriptUrl;
-
-    if (!isValidAppsScriptUrl(sUrl)) {
-      setRemoteOrders([]);
-      setError(
-        appLanguage === 'ms'
-          ? `Pautan Web App Apps Script belum ditetapkan. Sila tetapkan di Sejarah > Tetapan.`
-          : `Apps Script Web App URL not configured. Please configure in History > Settings.`
-      );
-      setIsLoading(false);
-      return;
-    }
-    
     try {
-      const url = new URL(sUrl);
+      const fetchPromises = activeConfigs.map(async (sheetConfig: any) => {
+        try {
+          const spreadsheetId = extractId(sheetConfig.spreadsheetId);
+          const scriptUrl = sheetConfig.scriptUrl?.trim() || globalScriptUrl;
+          const url = new URL(scriptUrl);
+          url.searchParams.set('action', 'get_dashboard_orders');
+          url.searchParams.set('spreadsheetId', spreadsheetId);
+          url.searchParams.set('year', sheetConfig.year);
 
-      url.searchParams.append('action', 'get_dashboard_orders');
-      url.searchParams.append('spreadsheetId', sId);
-      url.searchParams.append('year', year);
+          const data = await smartFetchGoogleScript(url);
+          if (data && data.status === 'success' && Array.isArray(data.orders)) {
+            return data.orders.map((order: any) => ({
+              ...order,
+              spreadsheetId,
+              sourceSheetYear: sheetConfig.year,
+            }));
+          }
+        } catch (e) {
+          console.warn(`Failed to fetch dashboard orders for ${sheetConfig.year}:`, e);
+        }
+        return [];
+      });
 
-      const data = await smartFetchGoogleScript(url);
-      
-      if (data && data.status === 'success' && Array.isArray(data.orders)) {
-        setRemoteOrders(data.orders.map((o: any) => ({ ...o, spreadsheetId: sId })));
-        setLastUpdated(Date.now());
-      } else {
-        throw new Error(data?.message || 'Invalid response format');
-      }
+      const results = await Promise.all(fetchPromises);
+      const ordersById = new Map<string, any>();
+      const ordersWithoutId: any[] = [];
+      results.flat().forEach((order: any) => {
+        const orderId = String(order.orderId || '').trim();
+        if (!orderId) {
+          ordersWithoutId.push(order);
+        } else if (!ordersById.has(orderId)) {
+          ordersById.set(orderId, order);
+        }
+      });
+
+      setRemoteOrders([...ordersById.values(), ...ordersWithoutId]);
+      setLastUpdated(Date.now());
     } catch (err: any) {
       console.warn('Dashboard fetch failed:', err);
+      setRemoteOrders([]);
       setError(appLanguage === 'ms' ? `Ralat mendapatkan data: ${err.message}` : `Failed to fetch data: ${err.message}`);
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [annualSheets, appLanguage, globalScriptUrl]);
 
   useEffect(() => {
-    fetchDashboardOrders(filterYear);
-  }, [filterYear, annualSheets, globalScriptUrl]);
+    fetchDashboardOrders();
+  }, [fetchDashboardOrders]);
 
   const stats = useMemo(() => {
     const orders = remoteOrders.length > 0 
