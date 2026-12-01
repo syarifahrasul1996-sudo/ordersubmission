@@ -361,15 +361,18 @@ export function DashboardView() {
         monthCounts.set(mStr, (monthCounts.get(mStr) || 0) + 1);
         yearCounts.set(yStr, (yearCounts.get(yStr) || 0) + 1);
         const dayKey = `${yStr}-${mStr}-${dStr}`;
-        ordersByDay.set(dayKey, [...(ordersByDay.get(dayKey) || []), order]);
+        const orderId = String(order.orderId || '').trim();
+        const localPrice = orderId ? (historyPrices.get(orderId) || 0) : 0;
+        const remotePrice = extractPendapatanValue(order);
+        const orderIncome = String(order.name || '').trim()
+          ? (remotePrice > 0 ? remotePrice : localPrice)
+          : 0;
+        ordersByDay.set(dayKey, [
+          ...(ordersByDay.get(dayKey) || []),
+          { ...order, analysisIncome: orderIncome }
+        ]);
         if (dayCounts.has(dStr)) {
           dayCounts.set(dStr, (dayCounts.get(dStr) || 0) + 1);
-          const orderId = String(order.orderId || '').trim();
-          const localPrice = orderId ? (historyPrices.get(orderId) || 0) : 0;
-          const remotePrice = extractPendapatanValue(order);
-          const orderIncome = String(order.name || '').trim()
-            ? (remotePrice > 0 ? remotePrice : localPrice)
-            : 0;
           incomeByDayCounts.set(dStr, (incomeByDayCounts.get(dStr) || 0) + orderIncome);
         }
       }
@@ -583,6 +586,9 @@ export function DashboardView() {
                     <span className="text-[10px] font-bold text-primary bg-primary/10 px-2 py-1 rounded-full shrink-0">{order.jenis || order.urgency || '—'}</span>
                   </div>
                   <div className="mt-1 text-xs text-subtext">{order.order || order.jenisTempahan || '—'} · {order.due || '—'}</div>
+                  <div className="mt-1 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                    {appLanguage === 'ms' ? 'Harga: ' : 'Price: '}RM {Number(order.analysisIncome || 0).toFixed(2)}
+                  </div>
                   {order.phone && <div className="mt-0.5 text-[11px] text-subtext">{formatPhoneUniversal(order.phone)}</div>}
                 </button>
               ))}
