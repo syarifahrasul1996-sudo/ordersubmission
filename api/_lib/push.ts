@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { applicationDefault, cert, getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore, Firestore } from "firebase-admin/firestore";
-import { getAuth, DecodedIdToken } from "firebase-admin/auth";
+
 import * as webpush from "web-push";
 
 export type ApiRequest = {
@@ -49,17 +49,65 @@ export function getDb(): Firestore {
   return dbCache;
 }
 
-export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<DecodedIdToken | null> {
+type FirebaseTokenClaims = Record<string, any> & { uid: string };
+
+let firebasePublicKeysCache: { keys: any[]; expiresAt: number } | null = null;
+
+async function getFirebasePublicKeys(): Promise<any[]> {
+  if (firebasePublicKeysCache && firebasePublicKeysCache.expiresAt > Date.now()) {
+    return firebasePublicKeysCache.keys;
+  }
+
+  const response = await fetch("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com");
+  if (!response.ok) throw new Error("Firebase signing keys unavailable");
+  const data = await response.json() as { keys?: any[] };
+  if (!Array.isArray(data.keys)) throw new Error("Firebase signing keys unavailable");
+
+  const cacheControl = response.headers.get("cache-control") || "";
+  const maxAge = Number(cacheControl.match(/max-age=(\\d+)/i)?.[1] || 3600);
+  firebasePublicKeysCache = {
+    keys: data.keys,
+    expiresAt: Date.now() + Math.max(60, maxAge) * 1000,
+  };
+  return data.keys;
+}
+
+export async function verifyFirebaseBearerToken(req: ApiRequest): Promise<FirebaseTokenClaims | null> {
   const rawHeader = req.headers.authorization || req.headers.Authorization;
   const header = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
-  const match = typeof header === "string" ? header.match(/^Bearer\s+(.+)$/i) : null;
+  const match = typeof header === "string" ? header.match(/^Bearer\\s+(.+)$/i) : null;
   if (!match) return null;
 
   try {
-    getDb();
-    const app = getApps()[0];
-    if (!app) return null;
-    return await getAuth(app).verifyIdToken(match[1]);
+    const tokenParts = match[1].split(".");
+    if (tokenParts.length !== 3) return null;
+    const [encodedHeader, encodedPayload, encodedSignature] = tokenParts;
+    const tokenHeader = JSON.parse(Buffer.from(encodedHeader, "base64url").toString("utf8"));
+    const claims = JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8"));
+    if (tokenHeader?.alg !== "RS256" || typeof tokenHeader?.kid !== "string") return null;
+
+    const now = Math.floor(Date.now() / 1000);
+    const projectId = process.env.GCLOUD_PROJECT || "order-submission-501208";
+    if (
+      claims?.aud !== projectId ||
+      claims?.iss !== `https://securetoken.google.com/${projectId}` ||
+      typeof claims?.sub !== "string" ||
+      !claims.sub ||
+      claims.sub.length > 128 ||
+      typeof claims?.exp !== "number" ||
+      claims.exp <= now ||
+      typeof claims?.iat !== "number" ||
+      claims.iat > now + 60
+    ) return null;
+
+    const jwk = (await getFirebasePublicKeys()).find((key) => key?.kid === tokenHeader.kid && key?.kty === "RSA");
+    if (!jwk) return null;
+    const publicKey = crypto.createPublicKey({ key: jwk, format: "jwk" });
+    const signedContent = Buffer.from(`${encodedHeader}.${encodedPayload}`);
+    const signature = Buffer.from(encodedSignature, "base64url");
+    if (!crypto.verify("RSA-SHA256", signedContent, publicKey, signature)) return null;
+
+    return { ...claims, uid: claims.sub };
   } catch {
     return null;
   }
