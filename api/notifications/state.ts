@@ -1,26 +1,14 @@
-import type { IncomingMessage, ServerResponse } from 'http';
+import type { IncomingMessage, ServerResponse } from "http";
+import { getNotificationState, sendJson, setCors } from "../_lib/push";
 
-export default async function handler(req: IncomingMessage & { body?: any }, res: ServerResponse) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-
-  if (req.method === 'OPTIONS') {
-    res.statusCode = 200;
-    res.end();
-    return;
+export default async function handler(req: IncomingMessage, res: ServerResponse & any) {
+  setCors(res);
+  if (req.method === "OPTIONS") return sendJson(res, 200, {});
+  if (req.method !== "GET") return sendJson(res, 405, { success: false, error: "Method not allowed" });
+  try {
+    return sendJson(res, 200, await getNotificationState());
+  } catch (error: any) {
+    console.error("[Notifications] State read failed:", error?.message || error);
+    return sendJson(res, 503, { success: false, error: "Notification state is unavailable." });
   }
-
-  res.setHeader('Content-Type', 'application/json');
-  res.statusCode = 200;
-  res.end(
-    JSON.stringify({
-      success: true,
-      activeDevicesCount: 1,
-      devices: [],
-      reminders: [],
-      readNotificationIds: [],
-      serverTime: new Date().toISOString(),
-    })
-  );
 }
