@@ -229,12 +229,15 @@ export function DashboardView() {
     }
 
     const dayCounts = new Map<string, number>();
+    const incomeByDayCounts = new Map<string, number>();
     if (filterYear !== 'all' && filterMonth !== 'all') {
       const d = parseInt(filterYear);
       const m = parseInt(filterMonth);
       const numDays = new Date(d, m, 0).getDate();
       for (let i = 1; i <= numDays; i++) {
-        dayCounts.set(String(i).padStart(2, '0'), 0);
+        const day = String(i).padStart(2, '0');
+        dayCounts.set(day, 0);
+        incomeByDayCounts.set(day, 0);
       }
     }
 
@@ -361,6 +364,13 @@ export function DashboardView() {
         ordersByDay.set(dayKey, [...(ordersByDay.get(dayKey) || []), order]);
         if (dayCounts.has(dStr)) {
           dayCounts.set(dStr, (dayCounts.get(dStr) || 0) + 1);
+          const orderId = String(order.orderId || '').trim();
+          const localPrice = orderId ? (historyPrices.get(orderId) || 0) : 0;
+          const remotePrice = extractPendapatanValue(order);
+          const orderIncome = String(order.name || '').trim()
+            ? (remotePrice > 0 ? remotePrice : localPrice)
+            : 0;
+          incomeByDayCounts.set(dStr, (incomeByDayCounts.get(dStr) || 0) + orderIncome);
         }
       }
     });
@@ -400,6 +410,10 @@ export function DashboardView() {
               value 
             }));
 
+    const incomeByDayChartData = Array.from(incomeByDayCounts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([day, value]) => ({ name: day, value }));
+
     const customerTypes = [
       { name: appLanguage === 'ms' ? 'Baru' : 'New', value: totalUniqueCustomers - repeatCustomers },
       { name: appLanguage === 'ms' ? 'Berulang' : 'Repeat', value: repeatCustomers }
@@ -423,6 +437,7 @@ export function DashboardView() {
       repeatCustomerRate,
       ordersByMonth: ordersChartData,
       ordersByDay: Object.fromEntries(ordersByDay.entries()),
+      incomeByDay: incomeByDayChartData,
       customerTypes,
       typesChart,
       urgencyChart,
@@ -435,6 +450,7 @@ export function DashboardView() {
 
   const [showInvalidModal, setShowInvalidModal] = useState(false);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+  const [dailyGraphMode, setDailyGraphMode] = useState<'orders' | 'income'>('orders');
 
   const handleOrderClick = (order: any) => {
     // Basic urgency mapping
@@ -711,14 +727,26 @@ export function DashboardView() {
                       : (appLanguage === 'ms' ? `Order Mengikut Hari (${stats.months[parseInt(filterMonth) - 1]} ${filterYear})` : `Orders By Day (${stats.months[parseInt(filterMonth) - 1]} ${filterYear})`)}
                 </h3>
                 {filterYear !== 'all' && filterMonth !== 'all' && (
-                  <p className="text-[10px] text-subtext -mt-3 mb-2">
-                    {appLanguage === 'ms' ? 'Klik pada hari untuk lihat senarai order.' : 'Click a day to view its orders.'}
-                  </p>
+                  <>
+                    <p className="text-[10px] text-subtext -mt-3 mb-2">
+                      {appLanguage === 'ms' ? 'Klik pada hari untuk lihat senarai order.' : 'Click a day to view its orders.'}
+                    </p>
+                    <div className="flex justify-end -mt-2 mb-2">
+                      <div className="inline-flex p-0.5 rounded-lg bg-gray-100 dark:bg-zinc-800" role="group" aria-label={appLanguage === 'ms' ? 'Paparan carta harian' : 'Daily chart display'}>
+                        <button type="button" onClick={() => setDailyGraphMode('orders')} className={`px-2.5 py-1 rounded-md text-[10px] font-bold transition-colors ${dailyGraphMode === 'orders' ? 'bg-white dark:bg-zinc-700 text-primary shadow-sm' : 'text-subtext'}`}>
+                          {appLanguage === 'ms' ? 'Bilangan Order' : 'Orders'}
+                        </button>
+                        <button type="button" onClick={() => setDailyGraphMode('income')} className={`px-2.5 py-1 rounded-md text-[10px] font-bold transition-colors ${dailyGraphMode === 'income' ? 'bg-white dark:bg-zinc-700 text-primary shadow-sm' : 'text-subtext'}`}>
+                          {appLanguage === 'ms' ? 'Pendapatan' : 'Income'}
+                        </button>
+                      </div>
+                    </div>
+                  </>
                 )}
                 <div className="h-[200px] w-full">
                   <SafeResponsiveContainer>
                     <LineChart
-                      data={stats.ordersByMonth}
+                      data={filterYear !== 'all' && filterMonth !== 'all' && dailyGraphMode === 'income' ? stats.incomeByDay : stats.ordersByMonth}
                       margin={{ top: 20, right: 10, left: -20, bottom: 0 }}
                       onClick={(chartState: any) => {
                         if (chartState?.activeLabel !== undefined) {
@@ -728,10 +756,24 @@ export function DashboardView() {
                     >
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
                       <XAxis dataKey="name" tick={{fontSize: 10}} tickLine={false} axisLine={false} />
-                      <YAxis tick={{fontSize: 10}} tickLine={false} axisLine={false} allowDecimals={false} />
-                      <Tooltip cursor={{fill: 'rgba(0,0,0,0.05)'}} contentStyle={{borderRadius: '12px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)'}} />
+                      <YAxis
+                        tick={{fontSize: 10}}
+                        tickLine={false}
+                        axisLine={false}
+                        allowDecimals={filterYear !== 'all' && filterMonth !== 'all' && dailyGraphMode === 'income'}
+                        tickFormatter={(value: number) => filterYear !== 'all' && filterMonth !== 'all' && dailyGraphMode === 'income' ? `RM${value}` : value}
+                      />
+                      <Tooltip
+                        cursor={{fill: 'rgba(0,0,0,0.05)'}}
+                        formatter={(value: any) => filterYear !== 'all' && filterMonth !== 'all' && dailyGraphMode === 'income'
+                          ? [`RM ${Number(value).toFixed(2)}`, appLanguage === 'ms' ? 'Pendapatan' : 'Income']
+                          : [value, appLanguage === 'ms' ? 'Order' : 'Orders']}
+                        contentStyle={{borderRadius: '12px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)'}}
+                      />
                       <Line type="monotone" dataKey="value" stroke="#0A84FF" strokeWidth={3} dot={{ r: 4, strokeWidth: 2 }} activeDot={{ r: 6 }} >
-                        <LabelList dataKey="value" position="top" style={{ fontSize: '10px', fontWeight: 'bold', fill: '#636366' }} />
+                        {(filterYear === 'all' || filterMonth === 'all' || dailyGraphMode === 'orders') && (
+                          <LabelList dataKey="value" position="top" style={{ fontSize: '10px', fontWeight: 'bold', fill: '#636366' }} />
+                        )}
                       </Line>
                     </LineChart>
                   </SafeResponsiveContainer>
