@@ -20,6 +20,13 @@ const extractId = (input: string) => {
  */
 const getUrgencyLeadHours = (order: any): number => {
   const urgency = String(order.jenis || order.urgency || '').trim().toLowerCase();
+  if (
+    urgency.includes('not urgent') ||
+    urgency.includes('tidak') ||
+    urgency.includes('tak urgent') ||
+    urgency.includes('normal') ||
+    urgency.includes('standard')
+  ) return 72;
   if (urgency.includes('super')) {
     const orderType = String(order.order || order.mainType || order.jenisTempahan || '').trim().toLowerCase();
     return orderType.includes('resume') ? 2 : 1;
