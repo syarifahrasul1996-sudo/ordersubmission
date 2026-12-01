@@ -743,6 +743,10 @@ export function HistoryView() {
               }
 
               const localState: Partial<AppState> = existingItem.state || {};
+              const localContact = String(localState.customerPhone || localState.phone || '').trim();
+              if (!String(newState.customerPhone ?? '').trim() && isWhatsAppUsername(localContact)) {
+                newState.customerPhone = localContact;
+              }
 
               const hasDiff =
                 String(localState.orderId || '') !== generatedOrderId ||
