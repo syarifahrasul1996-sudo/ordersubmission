@@ -313,7 +313,7 @@ export function DashboardView() {
     localOrders.forEach((order) => addOrMergeOrder(order, true));
     const orders = Array.from(ordersByIdentity.values());
     
-    const configuredYears = new Set(annualSheets.map(sheet => sheet.year).filter(year => /^\d{4}$/.test(year)));
+    const configuredYears = new Set<string>(annualSheets.map(sheet => String(sheet.year ?? '')).filter(year => /^\d{4}$/.test(year)));
     const availableYearsSet = new Set(configuredYears);
     if (filterYear !== 'all' && !availableYearsSet.has(filterYear)) {
       availableYearsSet.add(filterYear);
@@ -928,7 +928,7 @@ export function DashboardView() {
                         tickLine={false}
                         axisLine={false}
                         allowDecimals={filterYear !== 'all' && filterMonth !== 'all' && dailyGraphMode === 'income'}
-                        tickFormatter={(value: number) => filterYear !== 'all' && filterMonth !== 'all' && dailyGraphMode === 'income' ? `RM${value}` : value}
+                        tickFormatter={(value: number) => filterYear !== 'all' && filterMonth !== 'all' && dailyGraphMode === 'income' ? `RM${value}` : String(value)}
                       />
                       <Tooltip
                         cursor={{fill: 'rgba(0,0,0,0.05)'}}
