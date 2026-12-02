@@ -325,7 +325,7 @@ export function DashboardView() {
     });
     
     const monthCounts = new Map<string, number>();
-    const ordersByDay = new Map<string, any[]>();
+    const ordersByPeriod = new Map<string, any[]>();
     for (let i = 1; i <= 12; i++) {
       monthCounts.set(String(i).padStart(2, '0'), 0);
     }
@@ -464,7 +464,7 @@ export function DashboardView() {
 
       urgencyCounts.set(urgency, (urgencyCounts.get(urgency) || 0) + 1);
 
-      // Analytics charts use the order creation date, not its due date.
+      // Use the same estimated start date for the graph and the order list.
       const orderTimestamp = getAnalysisTimestamp(order);
       if (orderTimestamp !== null) {
         const date = new Date(orderTimestamp);
@@ -480,10 +480,11 @@ export function DashboardView() {
         const orderIncome = String(order.name || '').trim()
           ? (remotePrice > 0 ? remotePrice : localPrice)
           : 0;
-        ordersByDay.set(dayKey, [
-          ...(ordersByDay.get(dayKey) || []),
-          { ...order, analysisIncome: orderIncome }
-        ]);
+        const periodKey = filterYear === 'all' ? yStr : filterMonth === 'all' ? dayKey.slice(0, 7) : dayKey;
+        const listedOrder = { ...order, analysisIncome: orderIncome, analysisDate: dayKey };
+        const periodOrders = ordersByPeriod.get(periodKey);
+        if (periodOrders) periodOrders.push(listedOrder);
+        else ordersByPeriod.set(periodKey, [listedOrder]);
         if (dayCounts.has(dStr)) {
           dayCounts.set(dStr, (dayCounts.get(dStr) || 0) + 1);
           incomeByDayCounts.set(dStr, (incomeByDayCounts.get(dStr) || 0) + orderIncome);
@@ -509,20 +510,23 @@ export function DashboardView() {
       ? Array.from(yearCounts.entries())
           .sort((a, b) => a[0].localeCompare(b[0]))
           .map(([yStr, value]) => ({ 
-            name: yStr, 
+            name: yStr,
+            periodKey: yStr,
             value 
           }))
       : filterMonth === 'all'
         ? Array.from(monthCounts.entries())
             .sort((a, b) => a[0].localeCompare(b[0]))
             .map(([mStr, value]) => ({ 
-              name: months[parseInt(mStr, 10) - 1], 
+              name: months[parseInt(mStr, 10) - 1],
+              periodKey: filterYear + '-' + mStr,
               value 
             }))
         : Array.from(dayCounts.entries())
             .sort((a, b) => a[0].localeCompare(b[0]))
             .map(([dStr, value]) => ({ 
-              name: dStr, 
+              name: dStr,
+              periodKey: filterYear + '-' + filterMonth.padStart(2, '0') + '-' + dStr,
               value 
             }));
 
@@ -551,8 +555,8 @@ export function DashboardView() {
       totalUniqueCustomers,
       repeatCustomers,
       repeatCustomerRate,
-      ordersByMonth: ordersChartData,
-      ordersByDay: Object.fromEntries(ordersByDay.entries()),
+      ordersChartData,
+      ordersByPeriod,
       incomeByDay: incomeByDayChartData,
       customerTypes,
       typesChart,
@@ -565,7 +569,8 @@ export function DashboardView() {
   }, [remoteOrders, appLanguage, filterYear, filterMonth, annualSheets, history]);
 
   const [showInvalidModal, setShowInvalidModal] = useState(false);
-  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+  const [selectedPeriodKey, setSelectedPeriodKey] = useState<string | null>(null);
+  const selectedOrders = selectedPeriodKey ? stats.ordersByPeriod.get(selectedPeriodKey) ?? [] : [];
   const [dailyGraphMode, setDailyGraphMode] = useState<'orders' | 'income'>('orders');
 
   const handleOrderClick = (order: any) => {
@@ -628,13 +633,11 @@ export function DashboardView() {
 
     pushView('customer-info', updates);
     setShowInvalidModal(false);
-    setSelectedDayKey(null);
+    setSelectedPeriodKey(null);
   };
-  const handleDayChartClick = (dayLabel: string) => {
-    if (filterYear === 'all' || filterMonth === 'all') return;
-    const day = String(dayLabel).padStart(2, '0');
-    const key = `${filterYear}-${filterMonth.padStart(2, '0')}-${day}`;
-    if (stats.ordersByDay[key]?.length) setSelectedDayKey(key);
+  const handleOrderChartClick = (label: string) => {
+    const point = stats.ordersChartData.find(item => item.name === label);
+    if (point) setSelectedPeriodKey(point.periodKey);
   };
 
   const COLORS = ['#0A84FF', '#34C759', '#FF9F0A', '#FF453A', '#BF5AF2', '#64D2FF'];
@@ -702,21 +705,24 @@ export function DashboardView() {
         </div>
       )}
 
-      {selectedDayKey && (
+      {selectedPeriodKey && (
         <div className="fixed inset-0 z-[1000] flex items-start justify-center p-4 pt-10 sm:pt-20">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setSelectedDayKey(null)} />
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setSelectedPeriodKey(null)} />
           <div className="bg-surface w-full max-w-lg rounded-2xl shadow-2xl relative flex flex-col max-h-[85vh] overflow-hidden border border-gray-200">
             <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-white shrink-0">
               <h3 className="font-black text-text text-sm">
-                {appLanguage === 'ms' ? 'Order pada ' : 'Orders on '}{selectedDayKey}
-                <span className="ml-2 text-subtext font-semibold">({stats.ordersByDay[selectedDayKey]?.length || 0})</span>
+                {appLanguage === 'ms' ? 'Order · ' : 'Orders · '}{selectedPeriodKey}
+                <span className="ml-2 text-subtext font-semibold">({selectedOrders.length})</span>
               </h3>
-              <button type="button" onClick={() => setSelectedDayKey(null)} aria-label={appLanguage === 'ms' ? 'Tutup' : 'Close'} className="p-1.5 hover:bg-gray-100 rounded-lg text-gray-400 transition-colors">
+              <button type="button" onClick={() => setSelectedPeriodKey(null)} aria-label={appLanguage === 'ms' ? 'Tutup' : 'Close'} className="p-1.5 hover:bg-gray-100 rounded-lg text-gray-400 transition-colors">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-3 overflow-y-auto divide-y divide-gray-100">
-              {(stats.ordersByDay[selectedDayKey] || []).map((order: any, idx: number) => (
+              {selectedOrders.length === 0 && (
+                <p className="p-3 text-sm text-subtext">{appLanguage === 'ms' ? 'Tiada order untuk tempoh ini.' : 'No orders in this period.'}</p>
+              )}
+              {selectedOrders.map((order, idx) => (
                 <button type="button" key={order.orderId || idx} onClick={() => handleOrderClick(order)} className="w-full text-left py-3 px-2 hover:bg-primary/5 rounded-lg transition-colors">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-bold text-text truncate">{order.name || (appLanguage === 'ms' ? 'Tanpa nama' : 'Unnamed order')}</span>
@@ -731,12 +737,17 @@ export function DashboardView() {
                     {appLanguage === 'ms' ? 'Harga: ' : 'Price: '}
                     {Number(order.analysisIncome) > 0 ? `RM ${Number(order.analysisIncome).toFixed(2)}` : '—'}
                   </div>
+                  {selectedPeriodKey.length < 10 && (
+                    <div className="mt-1 text-xs text-subtext">
+                      {appLanguage === 'ms' ? 'Anggaran tarikh mula: ' : 'Estimated start date: '}{order.analysisDate}
+                    </div>
+                  )}
                   {order.phone && <div className="mt-0.5 text-[11px] text-subtext">{formatPhoneUniversal(order.phone)}</div>}
                 </button>
               ))}
             </div>
             <div className="p-3 border-t border-gray-100 bg-white shrink-0">
-              <button type="button" onClick={() => setSelectedDayKey(null)} className="w-full h-10 bg-surface border border-gray-200 text-text font-bold rounded-xl text-sm">
+              <button type="button" onClick={() => setSelectedPeriodKey(null)} className="w-full h-10 bg-surface border border-gray-200 text-text font-bold rounded-xl text-sm">
                 {appLanguage === 'ms' ? 'Tutup' : 'Close'}
               </button>
             </div>
@@ -901,11 +912,12 @@ export function DashboardView() {
                 <div className="h-[200px] w-full">
                   <SafeResponsiveContainer>
                     <LineChart
-                      data={filterYear !== 'all' && filterMonth !== 'all' && dailyGraphMode === 'income' ? stats.incomeByDay : stats.ordersByMonth}
+                      data={filterYear !== 'all' && filterMonth !== 'all' && dailyGraphMode === 'income' ? stats.incomeByDay : stats.ordersChartData}
                       margin={{ top: 20, right: 10, left: -20, bottom: 0 }}
+                      style={{ cursor: 'pointer' }}
                       onClick={(chartState: any) => {
                         if (chartState?.activeLabel !== undefined) {
-                          handleDayChartClick(String(chartState.activeLabel));
+                          handleOrderChartClick(String(chartState.activeLabel));
                         }
                       }}
                     >
