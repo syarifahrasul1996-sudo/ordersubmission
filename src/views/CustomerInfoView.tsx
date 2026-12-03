@@ -1,23 +1,19 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { RefreshCcw, Save, Check, ExternalLink, LogOut, AlertCircle, ChevronDown, History } from 'lucide-react';
+import { RefreshCcw, Save, Check, ExternalLink, LogOut, AlertCircle, ChevronDown, History, Trash2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useAppContext } from '../AppContext';
-import { calculateDeadline, formatPhoneUniversal, parseDateStringToTimestamp, normalizeUrgencyForSheet, deduplicateHistoryList, isTemporaryOrderId, normalizeNameStr, normalizePhoneDigits } from '../utils';
-import { getActiveScriptUrl, resolveSpreadsheetIdForYear, isValidAppsScriptUrl, postToGoogleScript } from '../utils/cloudConfig';
+import { formatPhoneUniversal, parseDateStringToTimestamp, normalizeUrgencyForSheet, deduplicateHistoryList, isTemporaryOrderId, normalizeNameStr, normalizePhoneDigits } from '../utils';
+import { getActiveScriptUrl, resolveSpreadsheetIdForYear, isValidAppsScriptUrl, postToGoogleScript, deleteSavedOrderFromCloud } from '../utils/cloudConfig';
 import { Toast } from '../components/Toast';
 import { SetupHelper } from '../components/SetupHelper';
 import { cn } from '../cn';
 import { safeGetLocalStorageJSON, safeSetLocalStorageJSON, safeRemoveLocalStorage } from '../utils/storage';
-
-function generateOrderId() {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `ORD-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-}
+import { generateOrderId, getSuggestedOrderDue } from '../utils/orderSubmission';
 
 export function CustomerInfoView() {
-  const { appLanguage, state, setState, goHome, viewStack, updateOrderHistoryState, updateSpecificHistoryItem, addToOfflineQueue, saveAsDraft: contextSaveAsDraft, deleteDraft, history, setHistory, resetOrderForm } = useAppContext();
+  const { appLanguage, state, setState, goHome, viewStack, updateOrderHistoryState, updateSpecificHistoryItem, addToOfflineQueue, saveAsDraft: contextSaveAsDraft, deleteDraft, history, setHistory, resetOrderForm, deleteOrderFromHistory } = useAppContext();
   const isActive = viewStack[viewStack.length - 1] === 'customer-info';
+  const savedOrder = state.historyId && history.find(item => item.id === state.historyId && !item.state?.isDeleted);
 
   const computeInitialValues = useCallback(() => {
 
@@ -48,13 +44,9 @@ export function CustomerInfoView() {
     const savedUrgency = state.customerJenis?.trim() || state.urgency?.trim();
     const initJenis = savedUrgency ? normalizeUrgencyForSheet(savedUrgency) : '';
 
-    const isSuperUrgent = state.urgency === 'super';
-    const addonHours = (state.mainType === 'Resume' && !state.isEditMode && isSuperUrgent && state.addons && Array.isArray(state.addons)) ? state.addons.length : 0;
-    const total = (state.baseHours || 0) + (state.extraHours || 0) + addonHours;
-    const baseTime = state.timestamp ? state.timestamp : Date.now();
-    const dl = new Date(baseTime + total * 3600000);
-    const formattedDate = `${String(dl.getDate()).padStart(2, '0')}/${String(dl.getMonth() + 1).padStart(2, '0')}/${dl.getFullYear()}`;
-    const formattedTime = dl.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+    const suggestedDue = initJenis
+      ? getSuggestedOrderDue(state, state.customerOrder || initOrder, initJenis, state.timestamp || Date.now())
+      : undefined;
 
     let initTemplate = '';
     if (state.mainType === 'Resume' && !state.isEditMode) {
@@ -134,7 +126,7 @@ export function CustomerInfoView() {
         initDue = ` /${m}/${y}`;
       }
     } else {
-      initDue = state.customerDue ? String(state.customerDue) : `${formattedDate} at ${formattedTime}`;
+      initDue = state.customerDue || suggestedDue?.text || '';
     }
 
     const preservedPermanentId =
@@ -155,7 +147,8 @@ export function CustomerInfoView() {
       initUrgency: state.urgency || 'normal',
       initJenis,
       initDue: isBrandNewOrder ? initDue : (state.customerDue ? String(state.customerDue) : initDue), 
-      initDueTimestamp: state.dueTimestamp || dl.getTime(),
+      initDueTimestamp: state.dueTimestamp || suggestedDue?.timestamp || 0,
+      initDueManual: state.customerDueManual ?? Boolean(state.customerDue || state.isDueInvalid),
       initTemplate: isBrandNewOrder ? initTemplate : (state.customerTemplate || initTemplate), 
       initAddOn: isBrandNewOrder ? initAddOn : (state.customerAddOn || initAddOn),
       initAddOnDropdown,
@@ -178,6 +171,8 @@ export function CustomerInfoView() {
   const [jenis, setJenis] = useState('');
   const [due, setDue] = useState('');
   const [dueTimestamp, setDueTimestamp] = useState(0);
+  const [dueManual, setDueManual] = useState(false);
+  const dueStartRef = useRef(Date.now());
   const [orderId, setOrderId] = useState('');
   const [price, setPrice] = useState('');
   const [isAddOnOpen, setIsAddOnOpen] = useState(false);
@@ -229,6 +224,8 @@ export function CustomerInfoView() {
     setJenis('');
     setDue('');
     setDueTimestamp(0);
+    setDueManual(false);
+    dueStartRef.current = Date.now();
     setOrderId('');
     setPrice('');
     setHasSubmittedAttempt(false);
@@ -283,6 +280,8 @@ export function CustomerInfoView() {
     setJenis(initVals.initJenis);
     setDue(initVals.initDue);
     setDueTimestamp(initVals.initDueTimestamp);
+    setDueManual(initVals.initDueManual);
+    dueStartRef.current = state.timestamp || Date.now();
     setOrderId(initVals.initOrderId);
     setPrice(initVals.initPrice);
     setSpreadsheetId(state.spreadsheetId);
@@ -340,7 +339,10 @@ export function CustomerInfoView() {
         const savedUrgency = String(data.jenis ?? '').trim();
         setJenis(savedUrgency ? normalizeUrgencyForSheet(savedUrgency) : '');
       }
-      if (data.due !== undefined) setDue(data.due);
+      if (data.due !== undefined) {
+        setDue(data.due);
+        setDueManual(data.dueManual ?? Boolean(data.due));
+      }
       if (data.dueTimestamp !== undefined) setDueTimestamp(data.dueTimestamp);
       if (data.orderId !== undefined) setOrderId(data.orderId);
       if (data.price !== undefined) setPrice(data.price);
@@ -367,6 +369,7 @@ export function CustomerInfoView() {
       customerAddOn: addOn,
       customerJenis: jenis,
       customerDue: due,
+      customerDueManual: dueManual,
       dueTimestamp: dueTimestamp,
       customerInfo: info,
       orderLink: link,
@@ -398,7 +401,7 @@ export function CustomerInfoView() {
       }, 5000); 
       return () => clearTimeout(timer);
     }
-  }, [name, phone, order, template, bahasa, addOn, jenis, due, info, link, orderId, price, isActive, saved, showResumeBanner]);
+  }, [name, phone, order, template, bahasa, addOn, jenis, due, dueManual, info, link, orderId, price, isActive, saved, showResumeBanner]);
 
   // Save form progress to localStorage with a debounce
   useEffect(() => {
@@ -416,6 +419,7 @@ export function CustomerInfoView() {
           addOn,
           jenis,
           due,
+          dueManual,
           dueTimestamp,
           orderId,
           price,
@@ -425,7 +429,35 @@ export function CustomerInfoView() {
       }, 1000); // 1s debounce to align updates nicely
       return () => clearTimeout(timer);
     }
-  }, [name, phone, info, link, order, template, bahasa, addOn, jenis, due, dueTimestamp, orderId, price, isActive, showResumeBanner, saved, state.historyId]);
+  }, [name, phone, info, link, order, template, bahasa, addOn, jenis, due, dueManual, dueTimestamp, orderId, price, isActive, showResumeBanner, saved, state.historyId]);
+
+  const applySuggestedDue = (urgency: string, orderType = order) => {
+    const suggested = getSuggestedOrderDue(state, orderType, urgency, dueStartRef.current);
+    setDue(suggested.text);
+    setDueTimestamp(suggested.timestamp);
+  };
+
+  const deleteOrderLabel = appLanguage === 'ms' ? 'Padam Tempahan' : 'Delete Order';
+  const handleDeleteOrder = async () => {
+    if (!savedOrder || isSaving) return;
+    const message = appLanguage === 'ms'
+      ? 'Padam tempahan ini? Rekod Google Sheet juga akan dipadamkan semasa penyelarasan.'
+      : 'Delete this order? Its Google Sheet record will also be removed when it syncs.';
+    if (!window.confirm(message)) return;
+
+    isSubmittedRef.current = true;
+    setIsSaving(true);
+    try {
+      await deleteSavedOrderFromCloud(savedOrder, state.spreadsheetId, addToOfflineQueue);
+      deleteOrderFromHistory(savedOrder.id);
+      goHome();
+    } catch {
+      isSubmittedRef.current = false;
+      setErrorMsg(appLanguage === 'ms' ? 'Tempahan tidak dapat dipadamkan.' : 'The order could not be deleted.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   const handleSaveInfo = async () => {
     setHasSubmittedAttempt(true);
@@ -451,14 +483,16 @@ export function CustomerInfoView() {
       return;
     }
     
-    // Cleanup draft if it exists
-    if (state.historyId) {
-        deleteDraft(state.historyId);
+    const { timestamp: parsedTimestamp, date: targetDate } = parseDateStringToTimestamp(due, 0);
+    if (!parsedTimestamp) {
+      setErrorMsg(appLanguage === 'ms' ? 'Sila masukkan tarikh siap yang sah.' : 'Please enter a valid due date.');
+      document.getElementById('order-due')?.focus();
+      return;
     }
 
-    const parsedObj = parseDateStringToTimestamp(due, dueTimestamp);
-    const parsedTimestamp = parsedObj.timestamp;
-    const targetDate = parsedObj.date;
+    if (state.historyId) {
+      deleteDraft(state.historyId);
+    }
 
     const orderYear = String(targetDate.getFullYear());
     const resolvedSpreadsheetId = resolveSpreadsheetIdForYear(
@@ -554,6 +588,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
       customerAddOn: addOn,
       customerJenis: finalJenis,
       customerDue: due,
+      customerDueManual: dueManual,
       dueTimestamp: parsedTimestamp,
       hasNotified: false,
       orderId: finalOrderId,
@@ -908,6 +943,18 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
           <h2 className="text-xl font-black text-text tracking-tighter">
             {appLanguage === 'ms' ? 'Maklumat Pelanggan' : 'Customer Info'}
           </h2>
+          {savedOrder && (
+            <button
+              type="button"
+              onClick={handleDeleteOrder}
+              disabled={isSaving}
+              aria-label={deleteOrderLabel}
+              title={deleteOrderLabel}
+              className="rounded-full p-2.5 text-red-600 hover:bg-red-50 disabled:opacity-50"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
         </div>
         <p className="text-subtext text-xs">
           {appLanguage === 'ms' 
@@ -1071,7 +1118,10 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
           <div className="relative">
             <select 
               value={order}
-              onChange={(e) => setOrder(e.target.value)}
+              onChange={(e) => {
+                setOrder(e.target.value);
+                if (jenis && !dueManual) applySuggestedDue(jenis, e.target.value);
+              }}
               className="w-full h-[46px] bg-surface text-text rounded-xl px-4 font-bold border border-gray-100/50 outline-none focus:border-primary/50 focus:ring-2 ring-primary/10 transition-all appearance-none text-sm" 
             >
               <option value="Resume">Resume</option>
@@ -1250,6 +1300,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
                   onChange={(e) => {
                     setJenis(e.target.value);
                     setErrorMsg('');
+                    if (!dueManual) applySuggestedDue(e.target.value);
                   }}
                   className={cn(
                     "w-full h-[46px] bg-surface text-text rounded-xl px-4 font-bold border outline-none focus:ring-2 transition-all appearance-none text-sm",
@@ -1271,12 +1322,31 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
         </div>
 
         <div className="space-y-1">
-          <label className="text-xs font-black text-gray-400 ml-1 uppercase tracking-widest">Due</label>
+          <div className="flex items-center justify-between">
+            <label htmlFor="order-due" className="text-xs font-black text-gray-400 ml-1 uppercase tracking-widest">Due</label>
+            {dueManual && jenis && (
+              <button
+                type="button"
+                className="text-xs font-bold text-primary"
+                onClick={() => {
+                  dueStartRef.current = Date.now();
+                  setDueManual(false);
+                  applySuggestedDue(jenis);
+                }}
+              >
+                {appLanguage === 'ms' ? 'Kira dari sekarang' : 'Recalculate from now'}
+              </button>
+            )}
+          </div>
           <div className="relative">
             <input 
               type="text" 
+              id="order-due"
               value={due}
-              onChange={(e) => setDue(e.target.value)}
+              onChange={(e) => {
+                setDue(e.target.value);
+                setDueManual(Boolean(e.target.value.trim()));
+              }}
               placeholder={appLanguage === 'ms' ? 'HH/BB/TTTT (Contoh: 25/12/2024)' : 'DD/MM/YYYY (Example: 25/12/2024)'}
               className={cn(
                 "w-full h-[46px] bg-surface rounded-xl px-4 font-bold text-text border outline-none focus:ring-2 transition-all text-sm",

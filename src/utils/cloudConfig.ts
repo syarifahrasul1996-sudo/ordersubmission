@@ -1,5 +1,6 @@
 import { safeGetLocalStorage, safeGetLocalStorageJSON, safeSetLocalStorage, safeSetLocalStorageJSON } from './storage';
 import { getFirebaseIdToken } from '../firebaseClient';
+import type { OrderHistoryItem } from '../types';
 
 export interface AnnualSheetConfig {
   year: string;
@@ -254,6 +255,27 @@ export async function syncSheetConfigsToServer(
   } catch {
     return false;
   }
+}
+
+export async function deleteSavedOrderFromCloud(
+  item: OrderHistoryItem,
+  fallbackSpreadsheetId: string,
+  queue: (payload: Record<string, unknown>, url: string) => void,
+) {
+  const spreadsheetId = item.state?.spreadsheetId || fallbackSpreadsheetId;
+  const orderId = String(item.state?.orderId || item.id || '').trim();
+  const scriptUrl = getActiveScriptUrl(spreadsheetId);
+  if (!spreadsheetId || !orderId || !isValidAppsScriptUrl(scriptUrl)) return;
+
+  // Delete by exact ID so similar orders from the same customer stay separate.
+  const payload = { action: 'delete_order', spreadsheetId, orderId };
+  try {
+    const result = await postToGoogleScript(scriptUrl, payload);
+    if (result?.status === 'success') return;
+  } catch {
+    // Retry the same ID if the request failed or the device was offline.
+  }
+  queue(payload, scriptUrl);
 }
 
 export async function postToGoogleScript<T = { status: string; message?: string; [key: string]: any }>(

@@ -26,6 +26,7 @@ export interface AppState {
   customerAddOn?: string;
   customerJenis?: string;
   customerDue?: string;
+  customerDueManual?: boolean;
   dueTimestamp?: number;
   hasNotified?: boolean;
   hasDueAlerted?: boolean;

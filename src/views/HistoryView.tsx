@@ -15,6 +15,7 @@ import {
   setScriptSecret as persistScriptSecret,
   isValidAppsScriptUrl,
   postToGoogleScript,
+  deleteSavedOrderFromCloud,
   extractSpreadsheetId as extractSheetIdUtil,
   getSpreadsheetUrl,
   syncSheetConfigsToServer,
@@ -668,39 +669,6 @@ export function HistoryView() {
     if (missingLink) loadOrder(item);
     else if (!item.state?.isDelivered) void handleDeliveredToggle(undefined, item, false);
   }, [notificationOrder, history, appLanguage, clearNotificationOrder]);
-
-  const deleteOrderFromCloud = async (
-    spreadsheetId: string,
-    orderId: string,
-    oldOrderId?: string,
-    customerMeta?: { customerName?: string; customerPhone?: string; customerDue?: string; customerOrder?: string }
-  ) => {
-    const activeUrl = getActiveScriptUrl(spreadsheetId);
-    if (spreadsheetId && orderId && isValidAppsScriptUrl(activeUrl)) {
-      const payload: Record<string, any> = {
-        action: 'delete_order',
-        spreadsheetId,
-        orderId,
-        ...(oldOrderId && oldOrderId !== orderId ? { oldOrderId } : {}),
-        ...(customerMeta?.customerName ? { customerName: customerMeta.customerName } : {}),
-        ...(customerMeta?.customerPhone ? { customerPhone: customerMeta.customerPhone } : {}),
-        ...(customerMeta?.customerDue ? { customerDue: customerMeta.customerDue } : {}),
-        ...(customerMeta?.customerOrder ? { customerOrder: customerMeta.customerOrder } : {}),
-      };
-      try {
-        const resp = await postToGoogleScript(activeUrl, payload);
-        if (resp?.status === 'success' && resp?.deleted === false && oldOrderId && oldOrderId !== orderId) {
-          await postToGoogleScript(activeUrl, { ...payload, orderId: oldOrderId });
-        } else if (resp?.status === 'error') {
-          console.warn('POST delete_order rejected:', resp.message);
-          addToOfflineQueue(payload, activeUrl);
-        }
-      } catch (postErr) {
-        console.error('POST delete_order failed, queuing for offline:', postErr);
-        addToOfflineQueue(payload, activeUrl);
-      }
-    }
-  };
 
   const handleGlobalSync = async (silent = false) => {
     const latestAnnualSheets = getAnnualSheets();
@@ -1849,21 +1817,7 @@ export function HistoryView() {
                                   : 'Are you sure you want to delete this record? It will also be deleted from your Google Sheet.',
                                 onConfirm: async () => {
                                   setConfirmAction(null);
-                                  const spreadsheetId = item.state?.spreadsheetId || state.spreadsheetId;
-                                  const orderId = String(item.state?.orderId || item.id || '').trim();
-                                  const oldOrderId = String(
-                                    (item.id && item.id !== orderId ? item.id : '') ||
-                                    (Array.isArray(item.state?.previousOrderIds) ? item.state.previousOrderIds[0] : '') ||
-                                    ''
-                                  ).trim();
-                                  if (spreadsheetId && orderId) {
-                                    await deleteOrderFromCloud(spreadsheetId, orderId, oldOrderId, {
-                                      customerName: item.state?.customerName,
-                                      customerPhone: item.state?.customerPhone,
-                                      customerDue: item.state?.customerDue,
-                                      customerOrder: item.state?.customerOrder,
-                                    });
-                                  }
+                                  await deleteSavedOrderFromCloud(item, state.spreadsheetId, addToOfflineQueue);
                                   deleteOrderFromHistory(item.id);
                                   handleGlobalSyncRef.current?.(true);
                                 }
