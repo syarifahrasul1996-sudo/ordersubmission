@@ -119,6 +119,8 @@ export function HistoryView() {
     restoreOrderFromHistory,
     permanentlyDeleteOrderFromHistory,
     loadOrder,
+    notificationOrder,
+    clearNotificationOrder,
     drafts,
     deleteDraft,
     loadDraft,
@@ -611,13 +613,13 @@ export function HistoryView() {
   };
 
   const handleDeliveredToggle = async (
-    e: React.MouseEvent,
+    e: React.MouseEvent | undefined,
     item: any,
     currentStatus: boolean,
     isRetry = false
   ) => {
-    e.preventDefault();
-    e.stopPropagation();
+    e?.preventDefault();
+    e?.stopPropagation();
 
     // If marking as delivered (pending -> delivered) and not a retry, ask confirmation first
     if (!currentStatus && !isRetry) {
@@ -627,12 +629,15 @@ export function HistoryView() {
         message: appLanguage === 'ms'
           ? `Order${custName} dah selamat sampai kat customer? Nak mark sebagai dah settle?`
           : `Did order${custName} safely reach the customer? Mark as all done?`,
-        confirmText: appLanguage === 'ms' ? 'Dah Siap!' : 'Yep, All Done!',
+        confirmText: appLanguage === 'ms' ? 'Tandakan Sudah Hantar' : 'Mark as Sent',
         cancelText: appLanguage === 'ms' ? 'Belum Lagi' : 'Not Yet',
         isDestructive: false,
         onConfirm: async () => {
           setConfirmAction(null);
-          await performDeliveredToggle(item, currentStatus, isRetry);
+          const latest = historyRef.current.find(order => order.id === item.id);
+          if (latest && !latest.state?.isDeleted && !latest.state?.isDelivered) {
+            await performDeliveredToggle(latest, false);
+          }
         }
       });
       return;
@@ -640,6 +645,29 @@ export function HistoryView() {
 
     await performDeliveredToggle(item, currentStatus, isRetry);
   };
+
+  useEffect(() => {
+    if (!notificationOrder) return;
+    const { id, missingLink } = notificationOrder;
+    const item = history.find(order =>
+      order.id === id || order.state?.orderId === id || order.state?.previousOrderIds?.includes(id)
+    );
+    if (!item) {
+      const timeout = window.setTimeout(() => {
+        clearNotificationOrder();
+        setAlertMsg({
+          type: 'error',
+          message: appLanguage === 'ms' ? 'Tempahan tidak ditemui.' : 'Order not found.',
+        });
+      }, 8000);
+      return () => window.clearTimeout(timeout);
+    }
+
+    clearNotificationOrder();
+    if (item.state?.isDeleted) return;
+    if (missingLink) loadOrder(item);
+    else if (!item.state?.isDelivered) void handleDeliveredToggle(undefined, item, false);
+  }, [notificationOrder, history, appLanguage, clearNotificationOrder]);
 
   const deleteOrderFromCloud = async (
     spreadsheetId: string,

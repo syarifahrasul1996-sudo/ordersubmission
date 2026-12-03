@@ -23,7 +23,9 @@ import { BottomNavigation } from './components/BottomNavigation';
 import { DesktopSidebar } from './components/DesktopSidebar';
 
 function AppContent() {
-  const { viewStack, incomingAlertToast, dismissIncomingAlertToast, appLanguage } = useAppContext();
+  const { viewStack, incomingAlertToast, dismissIncomingAlertToast, openNotificationOrder, appLanguage } = useAppContext();
+  const toastOrderId = incomingAlertToast?.orderId;
+  const toastNeedsLink = /^(?:order_)?three_hour_/.test(incomingAlertToast?.id || '');
   const [showToast, setShowToast] = useState(false);
 
   const handleCopy = async (txt: string) => {
@@ -133,6 +135,20 @@ function AppContent() {
             <p className="text-[11px] text-subtext leading-snug mt-0.5">
               {incomingAlertToast.body}
             </p>
+            {toastOrderId && (
+              <button
+                type="button"
+                onClick={() => {
+                  openNotificationOrder(toastOrderId, toastNeedsLink);
+                  dismissIncomingAlertToast();
+                }}
+                className="mt-2 text-xs font-semibold text-primary underline"
+              >
+                {toastNeedsLink
+                  ? (appLanguage === 'ms' ? 'Kemaskini Pautan' : 'Update Link')
+                  : (appLanguage === 'ms' ? 'Tandakan Sudah Hantar' : 'Mark as Sent')}
+              </button>
+            )}
           </div>
           <button
             type="button"

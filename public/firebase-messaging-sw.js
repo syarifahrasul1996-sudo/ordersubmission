@@ -6,28 +6,33 @@ self.addEventListener('notificationclick', (event) => {
 
   const rawData = event.notification.data?.FCM_MSG?.data || event.notification.data || {};
   const rawUrl = rawData.url || '/';
-  const targetUrl = new URL(rawUrl, self.location.origin).href;
+  const targetUrl = new URL(rawUrl, self.location.origin);
+  if (targetUrl.origin !== self.location.origin) return;
   const orderId = rawData.orderId;
+  const missingLink = /^(?:order_)?(?:three_hour_|missing_link_)/.test(event.notification.tag || rawData.alertId || '');
+  if (orderId) {
+    targetUrl.searchParams.set('notificationOrder', orderId);
+    targetUrl.searchParams.set('notificationAction', missingLink ? 'missing-link' : 'mark-sent');
+  }
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+        if (new URL(client.url).origin === self.location.origin && 'focus' in client) {
           if (orderId && 'postMessage' in client) {
             client.postMessage({
               type: 'NOTIFICATION_CLICKED',
               orderId,
-              url: targetUrl,
+              missingLink,
             });
-          }
-          if (client.url !== targetUrl && 'navigate' in client) {
-            client.navigate(targetUrl).catch(() => {});
+          } else if (client.url !== targetUrl.href && 'navigate' in client) {
+            return client.navigate(targetUrl.href).then(navigated => (navigated || client).focus());
           }
           return client.focus();
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
+        return self.clients.openWindow(targetUrl.href);
       }
     })
   );

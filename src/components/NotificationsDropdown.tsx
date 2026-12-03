@@ -62,6 +62,7 @@ export function NotificationsDropdown() {
     queueSize,
     syncOfflineQueue,
     loadOrder,
+    openNotificationOrder,
     pushView,
     drafts,
     remoteReminders,
@@ -277,6 +278,9 @@ export function NotificationsDropdown() {
         message: `${alert.body} (${timeLabel}${senderText})`,
         severity: alert.type === 'test_alert' ? 'success' : 'warning',
         isFromOtherDevice: isOther,
+        onAction: alert.orderId
+          ? () => openNotificationOrder(alert.orderId!, /^(?:order_)?three_hour_/.test(alert.id))
+          : undefined,
       });
     });
 
@@ -346,8 +350,8 @@ export function NotificationsDropdown() {
               ? `Pesanan "${orderName}" telah melebihi tarikh siap (${Math.abs(diffMinutes)} minit lepas).`
               : `Order "${orderName}" is overdue by ${Math.abs(diffMinutes)} minute(s).`,
             severity: 'danger',
-            actionText: appLanguage === 'ms' ? 'Buka Pesanan' : 'Open Order',
-            onAction: () => loadOrder(order)
+            actionText: appLanguage === 'ms' ? 'Tandakan Sudah Hantar' : 'Mark as Sent',
+            onAction: () => openNotificationOrder(order.id)
           });
         } else if (diffMinutes <= 20) {
           // Due soon (within 20 mins)
@@ -359,8 +363,8 @@ export function NotificationsDropdown() {
               ? `Pesanan "${orderName}" perlu disiapkan dalam masa ${diffMinutes} minit!`
               : `Order "${orderName}" is due in ${diffMinutes} minute(s)!`,
             severity: 'warning',
-            actionText: appLanguage === 'ms' ? 'Buka Pesanan' : 'Open Order',
-            onAction: () => loadOrder(order)
+            actionText: appLanguage === 'ms' ? 'Tandakan Sudah Hantar' : 'Mark as Sent',
+            onAction: () => openNotificationOrder(order.id)
           });
         }
       }
@@ -426,8 +430,8 @@ export function NotificationsDropdown() {
               : `Order "${orderName}" is overdue by ${Math.abs(diffMinutes)} minute(s).`,
             severity: 'danger',
             isFromOtherDevice: true,
-            actionText: appLanguage === 'ms' ? 'Buka Pesanan' : 'Open Order',
-            onAction: openRemoteOrder
+            actionText: appLanguage === 'ms' ? 'Tandakan Sudah Hantar' : 'Mark as Sent',
+            onAction: () => openNotificationOrder(rem.orderId || rem.id)
           });
         } else if (diffMinutes <= 20) {
           list.push({
@@ -439,8 +443,8 @@ export function NotificationsDropdown() {
               : `Order "${orderName}" is due in ${diffMinutes} minute(s)!`,
             severity: 'warning',
             isFromOtherDevice: true,
-            actionText: appLanguage === 'ms' ? 'Buka Pesanan' : 'Open Order',
-            onAction: openRemoteOrder
+            actionText: appLanguage === 'ms' ? 'Tandakan Sudah Hantar' : 'Mark as Sent',
+            onAction: () => openNotificationOrder(rem.orderId || rem.id)
           });
         }
       }
@@ -468,7 +472,7 @@ export function NotificationsDropdown() {
       seenNotificationIds.add(nid);
       return true;
     });
-  }, [history, remoteReminders, recentSyncedAlerts, myDeviceId, deletedOrderIds, queueSize, drafts, appLanguage, nowTick]);
+  }, [history, remoteReminders, recentSyncedAlerts, myDeviceId, deletedOrderIds, queueSize, drafts, appLanguage, nowTick, openNotificationOrder]);
 
   const visibleNotifications = useMemo(
     () => notifications.filter(n => !readIds.includes(n.id)),

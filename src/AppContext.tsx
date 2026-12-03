@@ -27,6 +27,9 @@ interface AppContextType {
   state: AppState;
   setState: React.Dispatch<React.SetStateAction<AppState>>;
   viewStack: ViewType[];
+  notificationOrder: { id: string; missingLink: boolean } | null;
+  openNotificationOrder: (id: string, missingLink?: boolean) => void;
+  clearNotificationOrder: () => void;
   pushView: (view: ViewType, updates?: Partial<AppState>) => void;
   changeTab: (tab: ViewType) => void;
   startNewOrder: (view: ViewType, updates: Partial<AppState>) => void;
@@ -131,6 +134,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return ['home'];
     }
   });
+
+  const [notificationOrder, setNotificationOrder] = useState<{ id: string; missingLink: boolean } | null>(null);
+  const openNotificationOrder = useCallback((id: string, missingLink = false) => {
+    setNotificationOrder({ id, missingLink });
+    setViewStack(['home', 'history']);
+  }, []);
+  const clearNotificationOrder = useCallback(() => setNotificationOrder(null), []);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get('notificationOrder');
+    if (!id) return;
+    openNotificationOrder(id, url.searchParams.get('notificationAction') === 'missing-link');
+    url.searchParams.delete('notificationOrder');
+    url.searchParams.delete('notificationAction');
+    window.history.replaceState(window.history.state, '', url);
+  }, [openNotificationOrder]);
 
   const [generatedMessages, setGeneratedMessages] = useState<string[]>(() => {
     try {
@@ -788,19 +808,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const handleServiceWorkerMessage = (event: MessageEvent) => {
       if (event.data?.type === 'NOTIFICATION_CLICKED' && event.data.orderId) {
-        const clickedOrderId = String(event.data.orderId);
-        console.log('[AppContext] Service worker notification clicked for order:', clickedOrderId);
-        const match = historyRef.current.find(
-          (h) =>
-            h.id === clickedOrderId ||
-            h.state?.orderId === clickedOrderId ||
-            (Array.isArray(h.state?.previousOrderIds) && h.state.previousOrderIds.includes(clickedOrderId))
-        );
-        if (match) {
-          loadOrder(match);
-        } else {
-          setViewStack(['home', 'history']);
-        }
+        openNotificationOrder(String(event.data.orderId), event.data.missingLink === true);
       }
     };
 
@@ -822,7 +830,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
       }
     };
-  }, [applyCrossDeviceState, processIncomingAlerts, syncAllDevicesNotifications]);
+  }, [applyCrossDeviceState, openNotificationOrder, processIncomingAlerts, syncAllDevicesNotifications]);
 
   // Client-side foreground reminders loop (30s interval + triggered when orders update)
   useEffect(() => {
@@ -1738,7 +1746,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useBackgroundSync(setHistory, deletedOrderIds);
 
   return (
-    <AppContext.Provider value={{ state, setState, viewStack, pushView, changeTab, startNewOrder, popView, goHome, reset, resetOrderForm, generatedMessages, setGeneratedMessages, history, setHistory, saveOrderToHistory, updateOrderHistoryState, updateSpecificHistoryItem, deleteOrderFromHistory, restoreOrderFromHistory, permanentlyDeleteOrderFromHistory, clearHistory, loadOrder, drafts, saveAsDraft, deleteDraft, loadDraft, theme, toggleTheme, appLanguage, toggleLanguage, isOnline, isSyncing, queueSize, lastSyncTime, syncOfflineQueue, addToOfflineQueue, deletedOrderIds, historyDeliveryFilter, setHistoryDeliveryFilter, historyPendingTimeFilter, setHistoryPendingTimeFilter, remoteReminders, recentSyncedAlerts, incomingAlertToast, dismissIncomingAlertToast, syncedDevicesCount, syncedDevices, sharedReadNotificationIds, isSyncingNotifications, lastNotificationSyncAt, markNotificationsRead, syncAllDevicesNotifications }}>
+    <AppContext.Provider value={{ state, setState, viewStack, notificationOrder, openNotificationOrder, clearNotificationOrder, pushView, changeTab, startNewOrder, popView, goHome, reset, resetOrderForm, generatedMessages, setGeneratedMessages, history, setHistory, saveOrderToHistory, updateOrderHistoryState, updateSpecificHistoryItem, deleteOrderFromHistory, restoreOrderFromHistory, permanentlyDeleteOrderFromHistory, clearHistory, loadOrder, drafts, saveAsDraft, deleteDraft, loadDraft, theme, toggleTheme, appLanguage, toggleLanguage, isOnline, isSyncing, queueSize, lastSyncTime, syncOfflineQueue, addToOfflineQueue, deletedOrderIds, historyDeliveryFilter, setHistoryDeliveryFilter, historyPendingTimeFilter, setHistoryPendingTimeFilter, remoteReminders, recentSyncedAlerts, incomingAlertToast, dismissIncomingAlertToast, syncedDevicesCount, syncedDevices, sharedReadNotificationIds, isSyncingNotifications, lastNotificationSyncAt, markNotificationsRead, syncAllDevicesNotifications }}>
       {children}
     </AppContext.Provider>
   );
