@@ -69,7 +69,7 @@ function SafeResponsiveContainer({ children }: SafeResponsiveContainerProps) {
 }
 
 export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (income: AnalysisIncomeByDay) => void }) {
-  const { appLanguage, pushView, history, deletedOrderIds, state, deleteOrderFromHistory, addToOfflineQueue } = useAppContext();
+  const { appLanguage, pushView, history, deletedOrderIds, state, deleteOrderFromHistory } = useAppContext();
   
   const [filterYear, setFilterYear] = useState<string>(new Date().getFullYear().toString());
   const [filterMonth, setFilterMonth] = useState<string>(String(new Date().getMonth() + 1).padStart(2, '0'));
@@ -578,10 +578,10 @@ export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (i
           orderId: id,
           spreadsheetId: order.spreadsheetId || state.spreadsheetId,
         },
-      }, state.spreadsheetId, addToOfflineQueue);
+      }, state.spreadsheetId);
       deleteOrderFromHistory(id);
-    } catch {
-      setDeleteError(appLanguage === 'ms' ? 'Tempahan tidak dapat dipadamkan.' : 'The order could not be deleted.');
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : (appLanguage === 'ms' ? 'Tempahan tidak dapat dipadamkan.' : 'The order could not be deleted.'));
     } finally {
       setDeletingOrderId('');
     }

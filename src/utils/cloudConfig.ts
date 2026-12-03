@@ -258,24 +258,25 @@ export async function syncSheetConfigsToServer(
 }
 
 export async function deleteSavedOrderFromCloud(
-  item: Pick<OrderHistoryItem, 'id'> & { state?: Pick<OrderHistoryItem['state'], 'orderId' | 'spreadsheetId'> },
+  item: Pick<OrderHistoryItem, 'id'> & { state?: Pick<OrderHistoryItem['state'], 'orderId' | 'spreadsheetId' | 'scriptUrl'> },
   fallbackSpreadsheetId: string,
-  queue: (payload: Record<string, unknown>, url: string) => void,
 ) {
   const spreadsheetId = item.state?.spreadsheetId || fallbackSpreadsheetId;
   const orderId = String(item.state?.orderId || item.id || '').trim();
-  const scriptUrl = getActiveScriptUrl(spreadsheetId);
-  if (!spreadsheetId || !orderId || !isValidAppsScriptUrl(scriptUrl)) return;
+  const scriptUrl = item.state?.scriptUrl || getActiveScriptUrl(spreadsheetId);
+  if (!spreadsheetId || !orderId || !isValidAppsScriptUrl(scriptUrl)) {
+    throw new Error('The order is missing its Google Sheets connection or order ID.');
+  }
 
   // Delete by exact ID so similar orders from the same customer stay separate.
   const payload = { action: 'delete_order', spreadsheetId, orderId };
-  try {
-    const result = await postToGoogleScript(scriptUrl, payload);
-    if (result?.status === 'success') return;
-  } catch {
-    // Retry the same ID if the request failed or the device was offline.
+  const result = await postToGoogleScript(scriptUrl, payload);
+  if (result?.status !== 'success') {
+    throw new Error(result?.message || 'Google Sheets rejected the deletion.');
   }
-  queue(payload, scriptUrl);
+  if (result.deleted !== true) {
+    throw new Error('Google Sheets did not confirm the deletion. Refresh the search to check the record.');
+  }
 }
 
 export async function postToGoogleScript<T = { status: string; message?: string; [key: string]: any }>(

@@ -1082,13 +1082,17 @@ export function HistoryView() {
   };
 
   const handleRemoteSearch = async () => {
-    const activeConfigs = annualSheets.filter(
-      s =>
-        s.spreadsheetId.trim() !== '' &&
-        isValidAppsScriptUrl(s.scriptUrl.trim() || globalScriptUrl)
-    );
+    const activeConfigs = new Map<string, Map<string, string>>();
+    for (const sheet of annualSheets) {
+      const id = extractSheetIdUtil(sheet.spreadsheetId);
+      const url = sheet.scriptUrl.trim() || globalScriptUrl;
+      if (!id || !isValidAppsScriptUrl(url)) continue;
+      const endpoints = activeConfigs.get(id) ?? new Map<string, string>();
+      endpoints.set(url, sheet.year);
+      activeConfigs.set(id, endpoints);
+    }
 
-    if (activeConfigs.length === 0) {
+    if (activeConfigs.size === 0) {
       setAlertMsg({
         type: 'error',
         message: appLanguage === 'ms'
@@ -1109,45 +1113,45 @@ export function HistoryView() {
     const allMatchedOrders: any[] = [];
     const errors: string[] = [];
 
-    const extractId = extractSheetIdUtil;
-
     try {
       await Promise.all(
-        activeConfigs.map(async (sheet) => {
-          try {
-            const sId = extractId(sheet.spreadsheetId);
-            const sUrl = sheet.scriptUrl.trim() || globalScriptUrl;
+        Array.from(activeConfigs, async ([sId, endpoints]) => {
+          let failure = '';
+          for (const [sUrl, year] of endpoints) {
+            try {
+              const url = new URL(sUrl);
 
-            const url = new URL(sUrl);
+              url.searchParams.append('action', 'search_database');
+              url.searchParams.append('spreadsheetId', sId);
+              url.searchParams.append('query', q);
 
-            url.searchParams.append('action', 'search_database');
-            url.searchParams.append('spreadsheetId', sId);
-            url.searchParams.append('query', q);
+              const data = await smartFetchGoogleScript(url);
 
-            const data = await smartFetchGoogleScript(url);
-
-            if (data.status === 'success' && Array.isArray(data.orders)) {
-              const annotated = data.orders.map((o: any) => {
-                const genId = o.orderId || `SYNC-${o.name || 'UNKNOWN'}-${o.phone || ''}-${o.due || ''}`
-                   .replace(/\s+/g, '-')
-                   .replace(/[^a-zA-Z0-9-]/g, '');
-                return {
-                  ...o,
-                  generatedId: genId,
-                  sheetName: sheet.year,
-                  spreadsheetId: sId,
-                  scriptUrl: sUrl
-                };
-              }).filter((o: any) => {
-                return !deletedOrderIds.includes(o.generatedId) && !deletedOrderIds.includes(o.orderId);
-              });
-              allMatchedOrders.push(...annotated);
-            } else {
-              errors.push(`${sheet.year}: ${data.message || 'Error'}`);
+              if (data.status === 'success' && Array.isArray(data.orders)) {
+                const annotated = data.orders.map((o: any) => {
+                  const genId = o.orderId || `SYNC-${o.name || 'UNKNOWN'}-${o.phone || ''}-${o.due || ''}`
+                     .replace(/\s+/g, '-')
+                     .replace(/[^a-zA-Z0-9-]/g, '');
+                  return {
+                    ...o,
+                    generatedId: genId,
+                    sheetName: o.sheetName || year,
+                    spreadsheetId: sId,
+                    scriptUrl: sUrl
+                  };
+                }).filter((o: any) => {
+                  return !deletedOrderIds.includes(o.generatedId) && !deletedOrderIds.includes(o.orderId);
+                });
+                allMatchedOrders.push(...annotated);
+                return;
+              } else {
+                failure = `${year}: ${data.message || 'Error'}`;
+              }
+            } catch (err: any) {
+              failure = `${year}: ${err.message || String(err)}`;
             }
-          } catch (err: any) {
-            errors.push(`${sheet.year}: ${err.message || String(err)}`);
           }
+          if (failure) errors.push(failure);
         })
       );
 
@@ -1817,9 +1821,16 @@ export function HistoryView() {
                                   : 'Are you sure you want to delete this record? It will also be deleted from your Google Sheet.',
                                 onConfirm: async () => {
                                   setConfirmAction(null);
-                                  await deleteSavedOrderFromCloud(item, state.spreadsheetId, addToOfflineQueue);
-                                  deleteOrderFromHistory(item.id);
-                                  handleGlobalSyncRef.current?.(true);
+                                  try {
+                                    await deleteSavedOrderFromCloud(item, state.spreadsheetId);
+                                    deleteOrderFromHistory(item.id);
+                                    handleGlobalSyncRef.current?.(true);
+                                  } catch (error) {
+                                    setAlertMsg({
+                                      type: 'error',
+                                      message: error instanceof Error ? error.message : 'The order could not be deleted.',
+                                    });
+                                  }
                                 }
                               });
                             }}
@@ -2513,15 +2524,15 @@ export function HistoryView() {
                                 try {
                                   await deleteSavedOrderFromCloud({
                                     id: sheetOrderId,
-                                    state: { orderId: sheetOrderId, spreadsheetId: item.spreadsheetId },
-                                  }, state.spreadsheetId, addToOfflineQueue);
+                                    state: { orderId: sheetOrderId, spreadsheetId: item.spreadsheetId, scriptUrl: item.scriptUrl },
+                                  }, state.spreadsheetId);
                                   deleteOrderFromHistory(sheetOrderId);
                                   setRemoteResults(results => results.filter(row =>
                                     String(row.orderId || '').trim() !== sheetOrderId ||
                                     row.spreadsheetId !== item.spreadsheetId
                                   ));
-                                } catch {
-                                  setSearchError(appLanguage === 'ms' ? 'Tempahan tidak dapat dipadamkan.' : 'The order could not be deleted.');
+                                } catch (error) {
+                                  setSearchError(error instanceof Error ? error.message : (appLanguage === 'ms' ? 'Tempahan tidak dapat dipadamkan.' : 'The order could not be deleted.'));
                                 } finally {
                                   setConfirmAction(null);
                                 }

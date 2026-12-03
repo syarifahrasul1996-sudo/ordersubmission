@@ -448,12 +448,12 @@ export function CustomerInfoView() {
     isSubmittedRef.current = true;
     setIsSaving(true);
     try {
-      await deleteSavedOrderFromCloud(savedOrder, state.spreadsheetId, addToOfflineQueue);
+      await deleteSavedOrderFromCloud(savedOrder, state.spreadsheetId);
       deleteOrderFromHistory(savedOrder.id);
       goHome();
-    } catch {
+    } catch (error) {
       isSubmittedRef.current = false;
-      setErrorMsg(appLanguage === 'ms' ? 'Tempahan tidak dapat dipadamkan.' : 'The order could not be deleted.');
+      setErrorMsg(error instanceof Error ? error.message : (appLanguage === 'ms' ? 'Tempahan tidak dapat dipadamkan.' : 'The order could not be deleted.'));
     } finally {
       setIsSaving(false);
     }
