@@ -1,7 +1,9 @@
 import type { AppState, OrderHistoryItem } from '../types';
 import { extractPendapatanValue, parseDateStringToTimestamp } from '../utils';
 
-export const malaysiaOrderDay = new Intl.DateTimeFormat('en-MY', {
+export type AnalysisIncomeByDay = ReadonlyMap<string, { count: number; value: number }>;
+
+export const malaysiaOrderDay = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Kuala_Lumpur',
   year: 'numeric',
   month: '2-digit',

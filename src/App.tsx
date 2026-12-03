@@ -16,6 +16,7 @@ import { OutputView } from './views/OutputView';
 import { HistoryView } from './views/HistoryView';
 import { CustomerInfoView } from './views/CustomerInfoView';
 import { DashboardView } from './views/DashboardView';
+import type { AnalysisIncomeByDay } from './utils/orderRevenue';
 import { ContactsSyncView } from './views/ContactsSyncView';
 import { OthersView } from './views/OthersView';
 
@@ -27,6 +28,7 @@ function AppContent() {
   const toastOrderId = incomingAlertToast?.orderId;
   const toastNeedsLink = /^(?:order_)?three_hour_/.test(incomingAlertToast?.id || '');
   const [showToast, setShowToast] = useState(false);
+  const [analysisIncome, setAnalysisIncome] = useState<AnalysisIncomeByDay>();
 
   const handleCopy = async (txt: string) => {
     try {
@@ -60,7 +62,7 @@ function AppContent() {
           <main className="flex-1 overflow-y-auto md:overflow-visible overflow-x-hidden md:overflow-x-clip relative flex justify-center">
             <div className="w-full max-w-4xl min-h-full relative">
               <ViewSection id="view-home" active={currentView === 'home'}>
-                <HomeView />
+                <HomeView analysisIncome={analysisIncome} />
               </ViewSection>
               
               <ViewSection id="view-resume-type" active={currentView === 'resume-type'}>
@@ -92,7 +94,7 @@ function AppContent() {
               </ViewSection>
 
               <ViewSection id="view-dashboard" active={currentView === 'dashboard'}>
-                <DashboardView />
+                <DashboardView onIncomeByDayChange={setAnalysisIncome} />
               </ViewSection>
 
               <ViewSection id="view-contacts-sync" active={currentView === 'contacts-sync'}>

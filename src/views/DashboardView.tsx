@@ -2,10 +2,10 @@ import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react'
 import { useAppContext } from '../AppContext';
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LabelList, CartesianGrid } from 'recharts';
 import { RefreshCcw, AlertCircle, Clock, X, ChevronDown } from 'lucide-react';
-import { calculateDeadline, generateMessages, parseDateStringToTimestamp, extractPendapatanValue, smartFetchGoogleScript, normalizePhoneDigits, preserveContactUsername, formatPhoneUniversal, parsePhoneAndUsername } from '../utils';
+import { calculateDeadline, generateMessages, parseDateStringToTimestamp, extractPendapatanValue, smartFetchGoogleScript, normalizePhoneDigits, preserveContactUsername, formatPhoneUniversal, parsePhoneAndUsername, isTemporaryOrderId } from '../utils';
 import { getAnnualSheets, getGlobalScriptUrl, isValidAppsScriptUrl } from '../utils/cloudConfig';
 import { AppState } from '../types';
-import { getAnalysisTimestamp as resolveAnalysisTimestamp } from '../utils/orderRevenue';
+import { getAnalysisTimestamp as resolveAnalysisTimestamp, malaysiaOrderDay, type AnalysisIncomeByDay } from '../utils/orderRevenue';
 
 const extractId = (input: string) => {
   if (input.includes('docs.google.com/spreadsheets/d/')) {
@@ -68,8 +68,8 @@ function SafeResponsiveContainer({ children }: SafeResponsiveContainerProps) {
   );
 }
 
-export function DashboardView() {
-  const { appLanguage, pushView, history } = useAppContext();
+export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (income: AnalysisIncomeByDay) => void }) {
+  const { appLanguage, pushView, history, deletedOrderIds } = useAppContext();
   
   const [filterYear, setFilterYear] = useState<string>(new Date().getFullYear().toString());
   const [filterMonth, setFilterMonth] = useState<string>(String(new Date().getMonth() + 1).padStart(2, '0'));
@@ -158,6 +158,7 @@ export function DashboardView() {
             sheetCache.current.set(key, {
               orders: data.orders.map((order: any) => ({
                 ...order,
+                sheetAmount: order.bayaran ?? order.price,
                 spreadsheetId: source.spreadsheetId,
                 sourceSheetYear: source.year,
               })),
@@ -225,17 +226,21 @@ export function DashboardView() {
     const refreshWhenVisible = () => {
       if (document.visibilityState === 'visible') fetchDashboardOrders();
     };
+    const refreshTimer = window.setInterval(refreshWhenVisible, 60_000);
     window.addEventListener('focus', refreshWhenVisible);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     return () => {
+      window.clearInterval(refreshTimer);
       window.removeEventListener('focus', refreshWhenVisible);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
   }, [fetchDashboardOrders]);
 
   const stats = useMemo(() => {
+    const deletedIds = new Set(deletedOrderIds);
     const localOrders = history
-      .filter((item) => !item.state?.isDeleted)
+      .filter(item => !item.state?.isDeleted && ![item.id, item.state?.orderId, ...(item.state?.previousOrderIds || [])]
+        .some(id => id && deletedIds.has(id)))
       .map((item) => ({
         ...item.state,
         name: item.state?.customerName || item.state?.name || '',
@@ -269,8 +274,10 @@ export function DashboardView() {
     const addOrMergeOrder = (incoming: any, isLocal: boolean) => {
       const id = String(incoming.orderId || '').trim();
       const signature = signatureFor(incoming);
-      const existingKey = (id && orderKeysById.get(id)) ||
-        (signature && orderKeysBySignature.get(signature));
+      const signatureKey = signature ? orderKeysBySignature.get(signature) : undefined;
+      const signatureId = signatureKey ? ordersByIdentity.get(signatureKey)?.orderId : undefined;
+      const sameOrder = id === signatureId || isTemporaryOrderId(id) || isTemporaryOrderId(signatureId);
+      const existingKey = (id && orderKeysById.get(id)) || (sameOrder && signatureKey);
       const key = existingKey || (id ? 'id:' + id : signature ? 'sig:' + signature : '');
       if (!key) return;
 
@@ -301,7 +308,9 @@ export function DashboardView() {
       if (mergedSignature) orderKeysBySignature.set(mergedSignature, key);
     };
 
-    remoteOrders.forEach((order) => addOrMergeOrder(order, false));
+    remoteOrders.forEach(order => {
+      if (!deletedIds.has(String(order.orderId || '').trim())) addOrMergeOrder(order, false);
+    });
     localOrders.forEach((order) => addOrMergeOrder(order, true));
     const orders = Array.from(ordersByIdentity.values());
     
@@ -351,14 +360,13 @@ export function DashboardView() {
     const invalidDatesCount = invalidOrdersList.length;
 
     const filteredOrders = orders.filter(order => {
-      if (filterYear === 'all') return true;
-
       const timestamp = getAnalysisTimestamp(order);
       if (timestamp === null) return false;
+      if (filterYear === 'all') return true;
 
-      const date = new Date(timestamp);
-      if (String(date.getFullYear()) !== filterYear) return false;
-      if (filterMonth !== 'all' && String(date.getMonth() + 1).padStart(2, '0') !== filterMonth) return false;
+      const [year, month] = malaysiaOrderDay.format(timestamp).split('-');
+      if (year !== filterYear) return false;
+      if (filterMonth !== 'all' && month !== filterMonth) return false;
       return true;
     });
 
@@ -378,17 +386,27 @@ export function DashboardView() {
       }
     });
 
+    const getOrderIncome = (order: any) => {
+      if (/\d/.test(String(order.sheetAmount ?? ''))) return extractPendapatanValue(order.sheetAmount);
+      return extractPendapatanValue(order) || historyPrices.get(order.orderId) || 0;
+    };
+
+    const incomeByDay = new Map<string, { count: number; value: number }>();
+    for (const order of orders) {
+      if (!String(order.name || '').trim()) continue;
+      const timestamp = getAnalysisTimestamp(order);
+      if (timestamp === null) continue;
+      const day = malaysiaOrderDay.format(timestamp);
+      const total = incomeByDay.get(day) ?? { count: 0, value: 0 };
+      incomeByDay.set(day, { count: total.count + 1, value: total.value + getOrderIncome(order) });
+    }
+
     filteredOrders.forEach(order => {
       // Order ID deduplication
       if (String(order.name || '').trim() !== '') {
         totalOrders++;
         
-        // Income calculation via extractPendapatanValue with local history fallback
-        const orderId = order.orderId;
-        const localPrice = orderId ? (historyPrices.get(orderId) || 0) : 0;
-        const remotePrice = extractPendapatanValue(order);
-        
-        totalIncome += (remotePrice > 0 ? remotePrice : localPrice);
+        totalIncome += getOrderIncome(order);
       }
 
       // Customer Phone / Username normalization
@@ -434,19 +452,12 @@ export function DashboardView() {
       // Use the same estimated start date for the graph and the order list.
       const orderTimestamp = getAnalysisTimestamp(order);
       if (orderTimestamp !== null) {
-        const date = new Date(orderTimestamp);
-        const mStr = String(date.getMonth() + 1).padStart(2, '0');
-        const yStr = String(date.getFullYear());
-        const dStr = String(date.getDate()).padStart(2, '0');
+        const dayKey = malaysiaOrderDay.format(orderTimestamp);
+        const [yStr, mStr, dStr] = dayKey.split('-');
         monthCounts.set(mStr, (monthCounts.get(mStr) || 0) + 1);
         yearCounts.set(yStr, (yearCounts.get(yStr) || 0) + 1);
-        const dayKey = `${yStr}-${mStr}-${dStr}`;
-        const orderId = String(order.orderId || '').trim();
-        const localPrice = orderId ? (historyPrices.get(orderId) || 0) : 0;
-        const remotePrice = extractPendapatanValue(order);
-        const orderIncome = String(order.name || '').trim()
-          ? (remotePrice > 0 ? remotePrice : localPrice)
-          : 0;
+
+        const orderIncome = String(order.name || '').trim() ? getOrderIncome(order) : 0;
         const periodKey = filterYear === 'all' ? yStr : filterMonth === 'all' ? dayKey.slice(0, 7) : dayKey;
         const listedOrder = { ...order, analysisIncome: orderIncome, analysisDate: dayKey };
         const periodOrders = ordersByPeriod.get(periodKey);
@@ -512,6 +523,7 @@ export function DashboardView() {
     const years = Array.from(availableYearsSet).sort().reverse();
 
     return {
+      incomeByDay,
       totalUniqueOrders: totalOrders,
       totalIncome,
       totalUniqueCustomers,
@@ -530,7 +542,11 @@ export function DashboardView() {
       invalidDatesCount,
       invalidOrdersList,
     };
-  }, [remoteOrders, appLanguage, filterYear, filterMonth, annualSheets, history]);
+  }, [remoteOrders, appLanguage, filterYear, filterMonth, annualSheets, history, deletedOrderIds]);
+
+  useEffect(() => {
+    onIncomeByDayChange(stats.incomeByDay);
+  }, [onIncomeByDayChange, stats.incomeByDay]);
 
   const [showInvalidModal, setShowInvalidModal] = useState(false);
   const [selectedPeriodKey, setSelectedPeriodKey] = useState<string | null>(null);

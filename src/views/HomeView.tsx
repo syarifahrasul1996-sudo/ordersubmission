@@ -16,9 +16,9 @@ import {
 import { useAppContext } from '../AppContext';
 import { cn } from '../cn';
 import { parseDateStringToTimestamp, reconcileOrdersByUniqueId } from '../utils';
-import { getAnalysisOrderValue, malaysiaOrderDay } from '../utils/orderRevenue';
+import { getAnalysisOrderValue, malaysiaOrderDay, type AnalysisIncomeByDay } from '../utils/orderRevenue';
 
-export function HomeView() {
+export function HomeView({ analysisIncome }: { analysisIncome?: AnalysisIncomeByDay }) {
   const { 
     appLanguage, 
     history, 
@@ -171,7 +171,9 @@ console.log(
     return ts >= tomorrowStart.getTime() && ts <= tomorrowEnd.getTime();
   }).length;
 
-  const analysisToday = getAnalysisOrderValue(reconciledHistory, deletedOrderIds, revenueDay);
+  const analysisToday = analysisIncome
+    ? (analysisIncome.get(revenueDay) ?? { count: 0, value: 0 })
+    : getAnalysisOrderValue(reconciledHistory, deletedOrderIds, revenueDay);
 
   return (
     <div className="flex flex-col p-3.5 sm:p-4 space-y-3.5 pb-[calc(env(safe-area-inset-bottom)+6.5rem)] animate-fade-in">
@@ -225,7 +227,7 @@ console.log(
           <div className="flex items-center gap-1">
             <AlertCircle className="w-3 h-3 text-rose-500 shrink-0" />
             <span className="text-[9px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 truncate">
-              {appLanguage === 'ms' ? 'Hari Ini' : 'Today'}
+              {appLanguage === 'ms' ? 'Hari Ini & Lewat' : 'Today & Overdue'}
             </span>
           </div>
           <div>

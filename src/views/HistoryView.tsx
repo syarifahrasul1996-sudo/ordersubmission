@@ -4,7 +4,7 @@ import { AppState, INITIAL_STATE } from '../types';
 import { cn } from '../cn';
 import { Clock, Trash2, Calendar, AlertCircle, RefreshCcw, Save, Bell, Check, Search, Database, Phone, Settings, ChevronDown, ChevronUp, Link, X, ArrowRight, Zap, Code, ExternalLink } from 'lucide-react';
 import { useAppContext } from '../AppContext';
-import { formatPhoneUniversal, getWhatsAppLink, preserveContactUsername, parsePhoneAndUsername, parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, parseMainType, deduplicateHistoryList, reconcileOrdersByUniqueId, extractPendapatanValue, smartFetchGoogleScript, isTemporaryOrderId, areDueDatesCompatible, normalizeUrgencyForSheet } from '../utils';
+import { formatPhoneUniversal, getWhatsAppLink, preserveContactUsername, parsePhoneAndUsername, parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, parseMainType, deduplicateHistoryList, reconcileOrdersByUniqueId, extractPendapatanValue, smartFetchGoogleScript, isTemporaryOrderId, normalizeUrgencyForSheet } from '../utils';
 import { getOrderDueTimestamp, isActivePendingOrder } from '../utils/orderWindow';
 import {
   getAnnualSheets,
@@ -800,12 +800,6 @@ export function HistoryView() {
               const localCanonicalId = !isTemporaryOrderId(hOrderId)
                 ? hOrderId
                 : (!isTemporaryOrderId(hId) ? hId : '');
-              const dueCompatible = areDueDatesCompatible(
-                h.state?.customerDue,
-                h.state?.dueTimestamp,
-                orderData.due,
-                dueTs
-              );
 
               // 1. Direct Order ID match
               if (
@@ -820,17 +814,16 @@ export function HistoryView() {
                 (generatedOrderId && hPrevIds.includes(generatedOrderId)) ||
                 (normSheetOrderId && hPrevIds.includes(normSheetOrderId))
               ) {
-                if (!localCanonicalId || !sheetHasPermanentId || localCanonicalId === normSheetOrderId || dueCompatible) {
+                if (!localCanonicalId || !sheetHasPermanentId || localCanonicalId === normSheetOrderId) {
                   return true;
                 }
               }
 
-              // Guard: do not cross-match two distinct permanent orders for repeat customers with different due dates
+              // Guard: do not cross-match two distinct permanent orders for repeat customers
               if (
                 localCanonicalId &&
                 sheetHasPermanentId &&
-                localCanonicalId !== normSheetOrderId &&
-                !dueCompatible
+                localCanonicalId !== normSheetOrderId
               ) {
                 return false;
               }
@@ -923,6 +916,7 @@ export function HistoryView() {
               }
 
               const hasDiff =
+                extractPendapatanValue(localState) !== parsedPrice ||
                 String(existingItem.id || '').trim() !== canonicalId ||
                 String(localState.orderId || '').trim() !== canonicalId ||
                 !!localState.isDelivered !== !!newState.isDelivered ||

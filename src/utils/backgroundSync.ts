@@ -10,7 +10,6 @@ import {
   extractPendapatanValue,
   smartFetchGoogleScript,
   isTemporaryOrderId,
-  areDueDatesCompatible,
 } from '../utils';
 
 import { getActiveScriptUrl, getAnnualSheets, extractSpreadsheetId as extractId, isValidAppsScriptUrl } from './cloudConfig';
@@ -178,12 +177,6 @@ export async function silentBackgroundSync(
             const localCanonicalId = !isTemporaryOrderId(hOrderId)
               ? hOrderId
               : (!isTemporaryOrderId(hId) ? hId : '');
-            const dueCompatible = areDueDatesCompatible(
-              h.state?.customerDue,
-              h.state?.dueTimestamp,
-              orderData.due,
-              dueTs
-            );
 
             // 1. Exact order ID match
             if (
@@ -193,22 +186,21 @@ export async function silentBackgroundSync(
               return true;
             }
 
-            // 1b. Previous / upgraded order ID match (guarded if both have distinct permanent IDs for different due dates)
+            // 1b. Previous / upgraded order ID match (guarded if both have distinct permanent IDs)
             if (
               (generatedOrderId && hPrevIds.includes(generatedOrderId)) ||
               (normSheetOrderId && hPrevIds.includes(normSheetOrderId))
             ) {
-              if (!localCanonicalId || !sheetHasPermanentId || localCanonicalId === normSheetOrderId || dueCompatible) {
+              if (!localCanonicalId || !sheetHasPermanentId || localCanonicalId === normSheetOrderId) {
                 return true;
               }
             }
 
-            // Guard: never cross-match two distinct permanent orders for repeat customers with different due dates
+            // Guard: never cross-match two distinct permanent orders for repeat customers
             if (
               localCanonicalId &&
               sheetHasPermanentId &&
-              localCanonicalId !== normSheetOrderId &&
-              !dueCompatible
+              localCanonicalId !== normSheetOrderId
             ) {
               return false;
             }
@@ -293,6 +285,7 @@ export async function silentBackgroundSync(
             }
 
             const hasDiff =
+              extractPendapatanValue(localState) !== parsedPrice ||
               String(existingItem.id || '').trim() !== canonicalId ||
               String(localState.orderId || '').trim() !== canonicalId ||
               !!localState.isDelivered !== !!newState.isDelivered ||
