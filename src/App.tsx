@@ -33,17 +33,26 @@ function AppContent() {
   const handleCopy = async (txt: string) => {
     try {
       await navigator.clipboard.writeText(txt);
-    } catch (e) {
+    } catch {
       const ta = document.createElement("textarea");
       ta.value = txt;
       ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      ta.readOnly = true;
       document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
+      try {
+        ta.select();
+        ta.setSelectionRange(0, txt.length);
+        if (!document.execCommand('copy')) return false;
+      } catch {
+        return false;
+      } finally {
+        ta.remove();
+      }
     }
     setShowToast(true);
     setTimeout(() => setShowToast(false), 3000);
+    return true;
   };
 
   const currentView = (viewStack && viewStack.length > 0) ? viewStack[viewStack.length - 1] : 'home';
@@ -78,7 +87,7 @@ function AppContent() {
               </ViewSection>
               
               <ViewSection id="view-confirmation" active={currentView === 'confirmation'}>
-                <ConfirmationView onGenerated={() => {}} />
+                <ConfirmationView onGenerated={handleCopy} />
               </ViewSection>
               
               <ViewSection id="view-output" active={currentView === 'output'}>

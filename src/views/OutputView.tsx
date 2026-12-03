@@ -4,15 +4,15 @@ import { Check, Copy, AlertCircle } from 'lucide-react';
 import { useAppContext } from '../AppContext';
 import { calculateDeadline, generateMessages } from '../utils';
 
-export function OutputView({ onCopy }: { onCopy: (msg: string) => void }) {
+export function OutputView({ onCopy }: { onCopy: (msg: string) => Promise<boolean> }) {
   const { generatedMessages, state, setState, setGeneratedMessages, reset, pushView, appLanguage } = useAppContext();
   const [confirmAction, setConfirmAction] = useState<{ title?: string; message: string; onConfirm: () => void } | null>(null);
 
-  useEffect(() => {
-    if (generatedMessages.length > 0) {
-      onCopy(generatedMessages[0]);
-    }
-  }, []);
+  const [copyFailed, setCopyFailed] = useState(false);
+
+  const handleCopyDetails = async (message: string) => {
+    setCopyFailed(!(await onCopy(message)));
+  };
 
   const handleReset = () => {
     setConfirmAction({
@@ -59,10 +59,14 @@ export function OutputView({ onCopy }: { onCopy: (msg: string) => void }) {
           <Check className="w-8 h-8 sm:w-10 sm:h-10" />
         </div>
         <h2 className="text-3xl sm:text-4xl font-black text-text tracking-tighter">{appLanguage === 'ms' ? 'Selesai!' : 'Done!'}</h2>
-        <p className="text-subtext mt-2 sm:mt-3 px-4 font-medium text-sm sm:text-base">{appLanguage === 'ms' ? 'Mesej utama telah disalin secara automatik.' : 'Main message has been copied automatically.'}</p>
       </div>
 
       <div className="space-y-6 sm:space-y-8 w-full text-left" aria-live="polite">
+        {copyFailed && (
+          <p role="alert" className="text-sm text-red-600">
+            {appLanguage === 'ms' ? 'Salinan gagal. Pilih teks dan salin secara manual.' : 'Copy failed. Select the text to copy it manually.'}
+          </p>
+        )}
         {generatedMessages.map((msg, i) => (
           <div key={i} className="relative w-full">
             <p className="text-[10px] sm:text-xs font-black text-subtext mb-2 uppercase tracking-widest px-1">
@@ -70,8 +74,14 @@ export function OutputView({ onCopy }: { onCopy: (msg: string) => void }) {
             </p>
             <AutoResizeTextarea value={msg} />
             <button 
-              onClick={() => handleCopyAndOpenWhatsApp(msg)}
-              title={appLanguage === 'ms' ? 'Salin & Buka WhatsApp' : 'Copy & Open WhatsApp'}
+              type="button"
+              onClick={() => i === 0 ? handleCopyAndOpenWhatsApp(msg) : void handleCopyDetails(msg)}
+              aria-label={i === 0
+                ? (appLanguage === 'ms' ? 'Salin & Buka WhatsApp' : 'Copy & Open WhatsApp')
+                : (appLanguage === 'ms' ? 'Salin butiran' : 'Copy details')}
+              title={i === 0
+                ? (appLanguage === 'ms' ? 'Salin & Buka WhatsApp' : 'Copy & Open WhatsApp')
+                : (appLanguage === 'ms' ? 'Salin butiran' : 'Copy details')}
               className="absolute top-8 sm:top-9 right-2 sm:right-3 w-10 h-10 sm:w-12 sm:h-12 bg-white border border-gray-100 rounded-full flex items-center justify-center text-primary shadow-sm active:scale-90 transition-all hover:bg-surface"
             >
               <Copy className="w-4 h-4 sm:w-5 sm:h-5" />

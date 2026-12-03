@@ -3,7 +3,7 @@ import { Copy, Check } from 'lucide-react';
 import { useAppContext } from '../AppContext';
 import { calculateDeadline, generateMessages } from '../utils';
 
-export function ConfirmationView({ onGenerated }: { onGenerated: () => void }) {
+export function ConfirmationView({ onGenerated }: { onGenerated: (message: string) => void }) {
   const { state, setState, pushView, popView, setGeneratedMessages, saveOrderToHistory, appLanguage } = useAppContext();
   const [copied, setCopied] = useState(false);
 
@@ -34,7 +34,7 @@ export function ConfirmationView({ onGenerated }: { onGenerated: () => void }) {
     setGeneratedMessages(messages);
     saveOrderToHistory(messages);
     pushView('output');
-    onGenerated();
+    if (messages[0]) onGenerated(messages[0]);
   };
 
   const urgencyLabels: Record<string, string> = {
