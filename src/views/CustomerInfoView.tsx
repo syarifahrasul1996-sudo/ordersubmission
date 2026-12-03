@@ -45,12 +45,8 @@ export function CustomerInfoView() {
       }
     }
 
-    let initJenis = 'Tidak Urgent';
-    if (state.customerJenis) {
-      initJenis = normalizeUrgencyForSheet(state.customerJenis);
-    } else if (state.urgency) {
-      initJenis = normalizeUrgencyForSheet(state.urgency);
-    }
+    const savedUrgency = state.customerJenis?.trim() || state.urgency?.trim();
+    const initJenis = savedUrgency ? normalizeUrgencyForSheet(savedUrgency) : '';
 
     const isSuperUrgent = state.urgency === 'super';
     const addonHours = (state.mainType === 'Resume' && !state.isEditMode && isSuperUrgent && state.addons && Array.isArray(state.addons)) ? state.addons.length : 0;
@@ -157,7 +153,7 @@ export function CustomerInfoView() {
       initType: state.mainType || 'Resume',
       initSubType: state.subType || '',
       initUrgency: state.urgency || 'normal',
-      initJenis: isBrandNewOrder ? initJenis : (state.customerJenis ? String(state.customerJenis) : initJenis), 
+      initJenis,
       initDue: isBrandNewOrder ? initDue : (state.customerDue ? String(state.customerDue) : initDue), 
       initDueTimestamp: state.dueTimestamp || dl.getTime(),
       initTemplate: isBrandNewOrder ? initTemplate : (state.customerTemplate || initTemplate), 
@@ -340,7 +336,10 @@ export function CustomerInfoView() {
       if (data.template !== undefined) setTemplate(data.template);
       if (data.bahasa !== undefined) setBahasa(data.bahasa);
       if (data.addOn !== undefined) setAddOn(data.addOn);
-      if (data.jenis !== undefined) setJenis(data.jenis);
+      if (data.jenis !== undefined) {
+        const savedUrgency = String(data.jenis ?? '').trim();
+        setJenis(savedUrgency ? normalizeUrgencyForSheet(savedUrgency) : '');
+      }
       if (data.due !== undefined) setDue(data.due);
       if (data.dueTimestamp !== undefined) setDueTimestamp(data.dueTimestamp);
       if (data.orderId !== undefined) setOrderId(data.orderId);
@@ -430,6 +429,11 @@ export function CustomerInfoView() {
 
   const handleSaveInfo = async () => {
     setHasSubmittedAttempt(true);
+    if (!jenis) {
+      setErrorMsg(appLanguage === 'ms' ? 'Sila pilih tahap urgensi.' : 'Please select an urgency level.');
+      document.getElementById('order-urgency')?.focus();
+      return;
+    }
     const trimmedPrice = String(price || '').trim();
     const numericPrice = Number(trimmedPrice);
     const isPriceMissing = !trimmedPrice || Number.isNaN(numericPrice) || numericPrice < 0;
@@ -1222,7 +1226,9 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
         </div>
 
         <div className="space-y-1">
-          <label className="text-xs font-black text-gray-400 ml-1 uppercase tracking-widest">Jenis</label>
+          <label htmlFor="order-urgency" className="text-xs font-black text-gray-400 ml-1 uppercase tracking-widest">
+            {appLanguage === 'ms' ? 'Tahap Urgensi' : 'Urgency Level'}
+          </label>
           <div className="relative">
             {(() => {
               let selectColorClass = "border-gray-100/50";
@@ -1238,13 +1244,19 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
               }
               return (
                 <select 
-                  value={normalizeUrgencyForSheet(jenis)}
-                  onChange={(e) => setJenis(normalizeUrgencyForSheet(e.target.value))}
+                  id="order-urgency"
+                  value={jenis}
+                  required
+                  onChange={(e) => {
+                    setJenis(e.target.value);
+                    setErrorMsg('');
+                  }}
                   className={cn(
                     "w-full h-[46px] bg-surface text-text rounded-xl px-4 font-bold border outline-none focus:ring-2 transition-all appearance-none text-sm",
                     selectColorClass
                   )} 
                 >
+                  <option value="" disabled>{appLanguage === 'ms' ? 'Pilih tahap urgensi' : 'Select an urgency level'}</option>
                   <option className="text-text font-normal bg-surface" value="Tidak Urgent">{appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent'}</option>
                   <option className="text-text font-normal bg-surface" value="Semi Urgent">Semi Urgent</option>
                   <option className="text-text font-normal bg-surface" value="Urgent">Urgent</option>
