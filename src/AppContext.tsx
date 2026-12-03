@@ -1350,10 +1350,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const saveOrderToHistory = (messages: string[]) => {
     let currentId = state.historyId;
     let currentTimestamp = state.timestamp;
+    let orderRecordedAt = state.orderRecordedAt;
     
     if (!currentId) {
-      currentId = Date.now().toString();
       currentTimestamp = Date.now();
+      currentId = currentTimestamp.toString();
+      orderRecordedAt = currentTimestamp;
     }
     
     const modifiedAt = Date.now();
@@ -1361,6 +1363,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ...state,
       historyId: currentId,
       timestamp: currentTimestamp,
+      ...(orderRecordedAt ? { orderRecordedAt } : {}),
       lastModifiedLocally: modifiedAt,
     };
     

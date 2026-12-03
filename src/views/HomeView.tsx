@@ -16,16 +16,19 @@ import {
 import { useAppContext } from '../AppContext';
 import { cn } from '../cn';
 import { parseDateStringToTimestamp, reconcileOrdersByUniqueId } from '../utils';
+import { getRecordedOrderValue, malaysiaOrderDay } from '../utils/orderRevenue';
 
 export function HomeView() {
   const { 
     appLanguage, 
     history, 
+    deletedOrderIds,
     changeTab, 
     setHistoryDeliveryFilter, 
     setHistoryPendingTimeFilter 
   } = useAppContext();
   const [calcUrgency, setCalcUrgency] = useState<string>('all');
+  const [revenueDay, setRevenueDay] = useState(() => malaysiaOrderDay.format(Date.now()));
   const [superHours, setSuperHours] = useState<number>(2);
   const [eta, setEta] = useState<string>('');
   const [copied, setCopied] = useState(false);
@@ -47,6 +50,7 @@ export function HomeView() {
   useEffect(() => {
     const updateEta = () => {
       const now = new Date();
+      setRevenueDay(malaysiaOrderDay.format(now));
       const nextHour = new Date(now);
       nextHour.setHours(now.getHours() + 1, 0, 0, 0);
 
@@ -167,27 +171,7 @@ console.log(
     return ts >= tomorrowStart.getTime() && ts <= tomorrowEnd.getTime();
   }).length;
 
-  const todayRevenueData = React.useMemo(() => {
-    if (!history || !Array.isArray(history)) return { revenue: 0, count: 0 };
-    let revenue = 0;
-    let count = 0;
-
-    history.forEach(item => {
-      const st = item.state || {};
-      const itemTime = Number(item.timestamp) || Number(st.lastModifiedLocally) || 0;
-      if (!itemTime) return;
-      const d = new Date(itemTime);
-      if (d.getFullYear() === todayStart.getFullYear() && d.getMonth() === todayStart.getMonth() && d.getDate() === todayStart.getDate()) {
-        const p = Number(st.price || st.bayaran || st.harga || 0);
-        if (!Number.isNaN(p) && p > 0) {
-          revenue += p;
-        }
-        count++;
-      }
-    });
-
-    return { revenue, count };
-  }, [history]);
+  const recordedToday = getRecordedOrderValue(reconciledHistory, deletedOrderIds, revenueDay);
 
   return (
     <div className="flex flex-col p-3.5 sm:p-4 space-y-3.5 pb-[calc(env(safe-area-inset-bottom)+6.5rem)] animate-fade-in">
@@ -288,16 +272,16 @@ console.log(
           </div>
           <div>
             <p className="text-[10px] font-black uppercase tracking-widest text-emerald-700 dark:text-emerald-400">
-              {appLanguage === 'ms' ? "Pendapatan Hari Ini" : "Today's Revenue"}
+              {appLanguage === 'ms' ? 'Nilai Tempahan Hari Ini' : "Today's Order Value"}
             </p>
             <p className="font-mono font-black text-2xl text-emerald-600 dark:text-emerald-400 leading-tight">
-              RM {todayRevenueData.revenue.toFixed(2)}
+              RM {recordedToday.value.toFixed(2)}
             </p>
           </div>
         </div>
         <div className="text-right">
           <span className="font-mono font-bold text-sm text-text block">
-            {todayRevenueData.count} {appLanguage === 'ms' ? 'pesanan' : 'orders'}
+            {recordedToday.count} {appLanguage === 'ms' ? 'pesanan' : 'orders'}
           </span>
           <span className="text-[10px] text-subtext font-semibold">
             {appLanguage === 'ms' ? 'direkodkan hari ini' : 'recorded today'}

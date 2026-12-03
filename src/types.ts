@@ -17,6 +17,7 @@ export interface AppState {
   phone?: string;
   spreadsheetId: string;
   timestamp?: number;
+  orderRecordedAt?: number;
   historyId?: string;
   customerName?: string;
   customerPhone?: string;
