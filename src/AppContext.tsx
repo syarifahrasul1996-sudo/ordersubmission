@@ -1471,19 +1471,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const deleteOrderFromHistory = (id: string) => {
     const target = String(id || '').trim();
+    if (!target) return;
     const itemToDelete = history.find(h => h.id === target) || history.find(h => matchesTargetId(h, target));
+    const idsToBlacklist = [
+      target,
+      itemToDelete?.id,
+      itemToDelete?.state?.orderId,
+      itemToDelete?.state?.historyId,
+      ...(itemToDelete?.state?.previousOrderIds || []),
+    ].map(value => String(value || '').trim()).filter(Boolean);
+    setDeletedOrderIds(prev => [...new Set([...prev, ...idsToBlacklist])].slice(-200));
+
     if (itemToDelete) {
-      setDeletedOrderIds(prev => {
-        const idsToBlacklist = [
-          itemToDelete.id,
-          itemToDelete.state?.orderId,
-          itemToDelete.state?.historyId,
-          ...(Array.isArray(itemToDelete.state?.previousOrderIds) ? itemToDelete.state.previousOrderIds : []),
-        ].map(v => String(v || '').trim()).filter(Boolean);
-        const next = [...prev, ...idsToBlacklist];
-        return [...new Set(next)].slice(-200);
-      });
-      
       // Mark as deleted in state to persist the status
       setHistory(prev => prev.map(item => 
         (item.id === itemToDelete.id || matchesTargetId(item, target))

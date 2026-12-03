@@ -2437,6 +2437,16 @@ export function HistoryView() {
             {remoteResults.map((item, idx) => {
               const isDelivered = !!item.isDelivered;
               const orderId = item.orderId || item.generatedId || `SYNC-TMP-${idx}`;
+              const sheetOrderId = String(item.orderId || '').trim();
+              const repeatedId = !!sheetOrderId && remoteResults.some((other, otherIndex) =>
+                otherIndex !== idx && other.spreadsheetId === item.spreadsheetId &&
+                String(other.orderId || '').trim() === sheetOrderId
+              );
+              const deleteTitle = !sheetOrderId
+                ? (appLanguage === 'ms' ? 'Tiada ID tempahan' : 'No order ID')
+                : repeatedId
+                  ? (appLanguage === 'ms' ? 'ID tempahan berulang' : 'Duplicate order ID')
+                  : (appLanguage === 'ms' ? 'Padam tempahan' : 'Delete order');
 
               return (
                 <div
@@ -2485,6 +2495,42 @@ export function HistoryView() {
                           {item.order || 'Pesanan'}
                           {item.name ? ` - ${formatCustomerName(item.name)}` : ''}
                         </p>
+                      </div>
+                      <div onClick={e => e.stopPropagation()} title={deleteTitle} className="shrink-0">
+                        <button
+                          type="button"
+                          disabled={!sheetOrderId || repeatedId}
+                          aria-label={deleteTitle}
+                          className="grid h-9 w-9 place-items-center rounded-full text-red-600 hover:bg-red-50 disabled:opacity-40"
+                          onClick={e => {
+                            e.stopPropagation();
+                            setConfirmAction({
+                              title: appLanguage === 'ms' ? 'Padam Tempahan?' : 'Delete Order?',
+                              message: appLanguage === 'ms'
+                                ? `Padam tempahan ${sheetOrderId} untuk ${item.name || 'pelanggan ini'} daripada senarai dan Google Sheet?`
+                                : `Delete order ${sheetOrderId} for ${item.name || 'this customer'} from the list and Google Sheet?`,
+                              onConfirm: async () => {
+                                try {
+                                  await deleteSavedOrderFromCloud({
+                                    id: sheetOrderId,
+                                    state: { orderId: sheetOrderId, spreadsheetId: item.spreadsheetId },
+                                  }, state.spreadsheetId, addToOfflineQueue);
+                                  deleteOrderFromHistory(sheetOrderId);
+                                  setRemoteResults(results => results.filter(row =>
+                                    String(row.orderId || '').trim() !== sheetOrderId ||
+                                    row.spreadsheetId !== item.spreadsheetId
+                                  ));
+                                } catch {
+                                  setSearchError(appLanguage === 'ms' ? 'Tempahan tidak dapat dipadamkan.' : 'The order could not be deleted.');
+                                } finally {
+                                  setConfirmAction(null);
+                                }
+                              },
+                            });
+                          }}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
                       </div>
                     </div>
 

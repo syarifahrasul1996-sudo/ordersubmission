@@ -1,9 +1,9 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { useAppContext } from '../AppContext';
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LabelList, CartesianGrid } from 'recharts';
-import { RefreshCcw, AlertCircle, Clock, X, ChevronDown } from 'lucide-react';
+import { RefreshCcw, AlertCircle, Clock, X, ChevronDown, Trash2 } from 'lucide-react';
 import { calculateDeadline, generateMessages, parseDateStringToTimestamp, extractPendapatanValue, smartFetchGoogleScript, normalizePhoneDigits, preserveContactUsername, formatPhoneUniversal, parsePhoneAndUsername, isTemporaryOrderId } from '../utils';
-import { getAnnualSheets, getGlobalScriptUrl, isValidAppsScriptUrl } from '../utils/cloudConfig';
+import { deleteSavedOrderFromCloud, getAnnualSheets, getGlobalScriptUrl, isValidAppsScriptUrl } from '../utils/cloudConfig';
 import { AppState } from '../types';
 import { getAnalysisTimestamp as resolveAnalysisTimestamp, malaysiaOrderDay, type AnalysisIncomeByDay } from '../utils/orderRevenue';
 
@@ -69,7 +69,7 @@ function SafeResponsiveContainer({ children }: SafeResponsiveContainerProps) {
 }
 
 export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (income: AnalysisIncomeByDay) => void }) {
-  const { appLanguage, pushView, history, deletedOrderIds } = useAppContext();
+  const { appLanguage, pushView, history, deletedOrderIds, state, deleteOrderFromHistory, addToOfflineQueue } = useAppContext();
   
   const [filterYear, setFilterYear] = useState<string>(new Date().getFullYear().toString());
   const [filterMonth, setFilterMonth] = useState<string>(String(new Date().getMonth() + 1).padStart(2, '0'));
@@ -155,9 +155,18 @@ export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (i
               if (data?.message) lastErrorDetail = String(data.message);
               return false;
             }
+            const seenIds = new Set<string>();
+            const repeatedIds = new Set<string>();
+            for (const order of data.orders) {
+              const id = String(order.orderId || '').trim();
+              if (!id) continue;
+              if (seenIds.has(id)) repeatedIds.add(id);
+              seenIds.add(id);
+            }
             sheetCache.current.set(key, {
               orders: data.orders.map((order: any) => ({
                 ...order,
+                duplicateOrderId: repeatedIds.has(String(order.orderId || '').trim()),
                 sheetAmount: order.bayaran ?? order.price,
                 spreadsheetId: source.spreadsheetId,
                 sourceSheetYear: source.year,
@@ -549,6 +558,34 @@ export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (i
   }, [onIncomeByDayChange, stats.incomeByDay]);
 
   const [showInvalidModal, setShowInvalidModal] = useState(false);
+  const [deletingOrderId, setDeletingOrderId] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+
+  const handleInvalidOrderDelete = async (order: { orderId?: string; name?: string; spreadsheetId?: string; duplicateOrderId?: boolean }) => {
+    const id = String(order.orderId || '').trim();
+    if (!id || order.duplicateOrderId || deletingOrderId) return;
+    const name = order.name || id;
+    const message = appLanguage === 'ms'
+      ? `Padam tempahan ${name}? Rekod Google Sheet juga akan dipadamkan semasa penyelarasan.`
+      : `Delete the order for ${name}? Its Google Sheet record will also be removed when it syncs.`;
+    if (!window.confirm(message)) return;
+    setDeletingOrderId(id);
+    setDeleteError('');
+    try {
+      await deleteSavedOrderFromCloud({
+        id,
+        state: {
+          orderId: id,
+          spreadsheetId: order.spreadsheetId || state.spreadsheetId,
+        },
+      }, state.spreadsheetId, addToOfflineQueue);
+      deleteOrderFromHistory(id);
+    } catch {
+      setDeleteError(appLanguage === 'ms' ? 'Tempahan tidak dapat dipadamkan.' : 'The order could not be deleted.');
+    } finally {
+      setDeletingOrderId('');
+    }
+  };
   const [selectedPeriodKey, setSelectedPeriodKey] = useState<string | null>(null);
   const selectedOrders = selectedPeriodKey ? stats.ordersByPeriod.get(selectedPeriodKey) ?? [] : [];
   const [graphMode, setGraphMode] = useState<'orders' | 'income'>('orders');
@@ -662,28 +699,55 @@ export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (i
                   ? 'Berikut adalah order dengan format tarikh yang tidak dapat diproses. Klik pada order untuk melihat Format Maklumat Pelanggan.'
                   : 'Below are orders with date formats that cannot be processed. Click on an order to view its Customer Info Format.'}
               </p>
+              {deleteError && <p role="alert" className="text-xs font-medium text-red-600">{deleteError}</p>}
               <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden bg-white shadow-sm">
                 {stats.invalidOrdersList.map((order, idx) => (
-                  <button 
-                    key={idx} 
-                    onClick={() => handleOrderClick(order)}
-                    className="w-full text-left p-4 hover:bg-primary/5 transition-all group border-none outline-none"
-                  >
-                    <div className="flex justify-between items-start mb-1.5">
-                      <span className="font-bold text-sm text-text group-hover:text-primary transition-colors">{order.name || 'Anonymous'}</span>
-                      <span className="text-[10px] font-black text-primary bg-primary/10 px-2 py-0.5 rounded-full uppercase tracking-tighter">
-                        {order.order || order.jenisTempahan || '-'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center text-xs text-subtext">
-                      <span className="font-medium">{formatPhoneUniversal(order.phone) || '-'}</span>
-                      <div className="flex items-center text-amber-600 font-bold uppercase tracking-tighter text-[10px]">
-                        <AlertCircle className="w-3 h-3 mr-1" />
-                        {appLanguage === 'ms' ? 'Format Tarikh Salah' : 'Wrong Date Format'}
+                  <div key={order.orderId || idx} className="flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => handleOrderClick(order)}
+                      className="min-w-0 flex-1 text-left p-4 hover:bg-primary/5 transition-all group"
+                    >
+                      <div className="flex justify-between items-start mb-1.5">
+                        <span className="font-bold text-sm text-text group-hover:text-primary transition-colors">{order.name || 'Anonymous'}</span>
+                        <span className="text-[10px] font-black text-primary bg-primary/10 px-2 py-0.5 rounded-full uppercase tracking-tighter">
+                          {order.order || order.jenisTempahan || '-'}
+                        </span>
                       </div>
-                    </div>
-                  </button>
+                      <div className="flex justify-between items-center text-xs text-subtext">
+                        <span className="font-medium">{formatPhoneUniversal(order.phone) || '-'}</span>
+                        <div className="flex items-center text-amber-600 font-bold uppercase tracking-tighter text-[10px]">
+                          <AlertCircle className="w-3 h-3 mr-1" />
+                          {appLanguage === 'ms' ? 'Format Tarikh Salah' : 'Wrong Date Format'}
+                        </div>
+                      </div>
+                    </button>
+                    {order.orderId && !order.duplicateOrderId ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleInvalidOrderDelete(order)}
+                        disabled={Boolean(deletingOrderId)}
+                        aria-label={appLanguage === 'ms' ? `Padam tempahan ${order.name || order.orderId}` : `Delete order for ${order.name || order.orderId}`}
+                        className="mr-3 grid h-9 w-9 shrink-0 place-items-center rounded-full text-red-600 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        {deletingOrderId === order.orderId
+                          ? <RefreshCcw className="h-4 w-4 animate-spin" />
+                          : <Trash2 className="h-4 w-4" />}
+                      </button>
+                    ) : (
+                      <span className="mr-3 max-w-16 shrink-0 text-right text-[10px] text-subtext">
+                        {order.duplicateOrderId
+                          ? (appLanguage === 'ms' ? 'ID tempahan berulang' : 'Duplicate order ID')
+                          : (appLanguage === 'ms' ? 'Tiada ID tempahan' : 'No order ID')}
+                      </span>
+                    )}
+                  </div>
                 ))}
+                {stats.invalidOrdersList.length === 0 && (
+                  <p className="p-4 text-sm text-subtext">
+                    {appLanguage === 'ms' ? 'Tiada tempahan dengan tarikh tidak sah.' : 'No orders with invalid dates.'}
+                  </p>
+                )}
               </div>
             </div>
             <div className="p-4 border-t border-gray-100 bg-white shrink-0">

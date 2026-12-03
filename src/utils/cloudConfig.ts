@@ -258,7 +258,7 @@ export async function syncSheetConfigsToServer(
 }
 
 export async function deleteSavedOrderFromCloud(
-  item: OrderHistoryItem,
+  item: Pick<OrderHistoryItem, 'id'> & { state?: Pick<OrderHistoryItem['state'], 'orderId' | 'spreadsheetId'> },
   fallbackSpreadsheetId: string,
   queue: (payload: Record<string, unknown>, url: string) => void,
 ) {
