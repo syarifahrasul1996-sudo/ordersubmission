@@ -6,6 +6,7 @@ import { Clock, Trash2, Calendar, AlertCircle, RefreshCcw, Save, Bell, Check, Se
 import { useAppContext } from '../AppContext';
 import { formatPhoneUniversal, getWhatsAppLink, preserveContactUsername, parsePhoneAndUsername, parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, parseMainType, deduplicateHistoryList, reconcileOrdersByUniqueId, extractPendapatanValue, smartFetchGoogleScript, isTemporaryOrderId, normalizeUrgencyForSheet } from '../utils';
 import { getOrderDueTimestamp, isActivePendingOrder } from '../utils/orderWindow';
+import { getPhoneSearchDigits, matchesPhoneSearch } from '../utils/phoneSearch';
 import {
   getAnnualSheets,
   mergeMissingDefaultYears,
@@ -273,7 +274,7 @@ export function HistoryView() {
         const query = searchQuery.toLowerCase().trim();
         const nameMatch = String(item.state?.customerName || '').toLowerCase().includes(query);
         const idMatch = String(item.state?.orderId || '').toLowerCase().includes(query);
-        const phoneMatch = String(item.state?.customerPhone || '').toLowerCase().includes(query);
+        const phoneMatch = matchesPhoneSearch(item.state?.customerPhone || item.state?.phone, query);
         if (!nameMatch && !idMatch && !phoneMatch) return false;
       }
 
@@ -328,7 +329,7 @@ export function HistoryView() {
     const query = searchQuery.toLowerCase().trim();
     return drafts.filter(draft => {
       const nameMatch = String(draft.data?.customerName || draft.data?.name || '').toLowerCase().includes(query);
-      const phoneMatch = String(draft.data?.customerPhone || draft.data?.phone || '').toLowerCase().includes(query);
+      const phoneMatch = matchesPhoneSearch(draft.data?.customerPhone || draft.data?.phone, query);
       const typeMatch = String(draft.type || '').toLowerCase().includes(query);
       const orderMatch = String(draft.data?.mainType || '').toLowerCase().includes(query);
       return nameMatch || phoneMatch || typeMatch || orderMatch;
@@ -342,7 +343,7 @@ export function HistoryView() {
     return deletedItems.filter(item => {
       const nameMatch = String(item.state?.customerName || item.state?.name || '').toLowerCase().includes(query);
       const idMatch = String(item.state?.orderId || '').toLowerCase().includes(query);
-      const phoneMatch = String(item.state?.customerPhone || '').toLowerCase().includes(query);
+      const phoneMatch = matchesPhoneSearch(item.state?.customerPhone || item.state?.phone, query);
       return nameMatch || idMatch || phoneMatch;
     });
   }, [history, searchQuery]);
@@ -1105,6 +1106,8 @@ export function HistoryView() {
 
     const q = searchQuery.trim();
     if (!q) return;
+    const phoneSearch = !!getPhoneSearchDigits(q);
+    const lowerQuery = q.toLowerCase();
 
     setIsSearching(true);
     setSearchError('');
@@ -1121,14 +1124,21 @@ export function HistoryView() {
             try {
               const url = new URL(sUrl);
 
-              url.searchParams.append('action', 'search_database');
+              url.searchParams.append('action', phoneSearch ? 'get_dashboard_orders' : 'search_database');
               url.searchParams.append('spreadsheetId', sId);
-              url.searchParams.append('query', q);
+              if (!phoneSearch) url.searchParams.append('query', q);
 
               const data = await smartFetchGoogleScript(url);
 
               if (data.status === 'success' && Array.isArray(data.orders)) {
-                const annotated = data.orders.map((o: any) => {
+                const matches = phoneSearch
+                  ? data.orders.filter((order: any) =>
+                      matchesPhoneSearch(order.phone, q) ||
+                      String(order.name || '').toLowerCase().includes(lowerQuery) ||
+                      String(order.orderId || '').toLowerCase().includes(lowerQuery)
+                    )
+                  : data.orders;
+                const annotated = matches.map((o: any) => {
                   const genId = o.orderId || `SYNC-${o.name || 'UNKNOWN'}-${o.phone || ''}-${o.due || ''}`
                      .replace(/\s+/g, '-')
                      .replace(/[^a-zA-Z0-9-]/g, '');
