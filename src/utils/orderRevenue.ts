@@ -1,5 +1,5 @@
-import type { OrderHistoryItem } from '../types';
-import { extractPendapatanValue } from '../utils';
+import type { AppState, OrderHistoryItem } from '../types';
+import { extractPendapatanValue, parseDateStringToTimestamp } from '../utils';
 
 export const malaysiaOrderDay = new Intl.DateTimeFormat('en-MY', {
   timeZone: 'Asia/Kuala_Lumpur',
@@ -8,20 +8,44 @@ export const malaysiaOrderDay = new Intl.DateTimeFormat('en-MY', {
   day: '2-digit',
 });
 
-function getRecordedOrderDay(item: OrderHistoryItem): string | undefined {
-  const recordedAt = item.state?.orderRecordedAt;
-  if (recordedAt && Number.isFinite(recordedAt)) {
-    return malaysiaOrderDay.format(recordedAt);
-  }
+type AnalysisOrder = {
+  due?: unknown;
+  dueTimestamp?: unknown;
+  jenis?: unknown;
+  urgency?: unknown;
+  customerJenis?: unknown;
+  pakej?: unknown;
+};
 
-  // Older app-created orders used an epoch timestamp as their original ID.
-  // Sheet imports only carry a due date and may use sync time as their history timestamp.
-  const legacyId = [item.id, item.state?.orderId, ...(item.state?.previousOrderIds || [])]
-    .find(id => typeof id === 'string' && /^1\d{12}$/.test(id));
-  return legacyId ? malaysiaOrderDay.format(Number(legacyId)) : undefined;
+export function getAnalysisTimestamp(
+  order: AnalysisOrder,
+  localState?: Partial<AppState>,
+  configuredYears?: ReadonlySet<string>,
+): number | null {
+  const parsedDue = parseDateStringToTimestamp(String(order.due || ''), 0).timestamp;
+  const parsedLocalDue = parseDateStringToTimestamp(String(localState?.customerDue || ''), 0).timestamp;
+  const dueTimestamp = [parsedDue, Number(order.dueTimestamp), Number(localState?.dueTimestamp), parsedLocalDue]
+    .find(timestamp => Number.isFinite(timestamp) && timestamp > 0);
+  if (!dueTimestamp) return null;
+  const dueYear = new Date(dueTimestamp).getFullYear();
+  if (!Number.isFinite(dueYear) ||
+      (configuredYears?.size && !configuredYears.has(String(dueYear)))) return null;
+
+  const urgency = String(order.jenis || localState?.customerJenis || localState?.urgency ||
+    order.urgency || order.customerJenis || order.pakej || '')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
+  const standard = /noturgent|takurgent|tidakurgent|normal|standard/.test(urgency);
+  let leadDays = 3;
+  if (!standard) {
+    if (urgency.includes('semi') || urgency.includes('semu')) leadDays = 2;
+    else if (urgency.includes('super')) leadDays = 0;
+    else if (urgency.includes('urgent')) leadDays = 1;
+  }
+  return dueTimestamp - leadDays * 24 * 60 * 60 * 1000;
 }
 
-export function getRecordedOrderValue(
+export function getAnalysisOrderValue(
   orders: OrderHistoryItem[],
   deletedOrderIds: string[],
   day: string,
@@ -33,7 +57,9 @@ export function getRecordedOrderValue(
     const state = item.state;
     const ids = [item.id, state?.orderId, ...(state?.previousOrderIds || [])];
     if (state?.isDeleted || ids.some(id => id && deletedIds.has(id))) continue;
-    if (getRecordedOrderDay(item) !== day) continue;
+    if (!String(state?.customerName || state?.name || '').trim()) continue;
+    const timestamp = getAnalysisTimestamp({}, state);
+    if (timestamp === null || malaysiaOrderDay.format(timestamp) !== day) continue;
     count += 1;
     value += extractPendapatanValue(item);
   }

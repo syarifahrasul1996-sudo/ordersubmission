@@ -16,7 +16,7 @@ import {
 import { useAppContext } from '../AppContext';
 import { cn } from '../cn';
 import { parseDateStringToTimestamp, reconcileOrdersByUniqueId } from '../utils';
-import { getRecordedOrderValue, malaysiaOrderDay } from '../utils/orderRevenue';
+import { getAnalysisOrderValue, malaysiaOrderDay } from '../utils/orderRevenue';
 
 export function HomeView() {
   const { 
@@ -171,7 +171,7 @@ console.log(
     return ts >= tomorrowStart.getTime() && ts <= tomorrowEnd.getTime();
   }).length;
 
-  const recordedToday = getRecordedOrderValue(reconciledHistory, deletedOrderIds, revenueDay);
+  const analysisToday = getAnalysisOrderValue(reconciledHistory, deletedOrderIds, revenueDay);
 
   return (
     <div className="flex flex-col p-3.5 sm:p-4 space-y-3.5 pb-[calc(env(safe-area-inset-bottom)+6.5rem)] animate-fade-in">
@@ -272,19 +272,19 @@ console.log(
           </div>
           <div>
             <p className="text-[10px] font-black uppercase tracking-widest text-emerald-700 dark:text-emerald-400">
-              {appLanguage === 'ms' ? 'Nilai Tempahan Hari Ini' : "Today's Order Value"}
+              {appLanguage === 'ms' ? 'Pendapatan Hari Ini' : "Today's Income"}
             </p>
             <p className="font-mono font-black text-2xl text-emerald-600 dark:text-emerald-400 leading-tight">
-              RM {recordedToday.value.toFixed(2)}
+              RM {analysisToday.value.toFixed(2)}
             </p>
           </div>
         </div>
         <div className="text-right">
           <span className="font-mono font-bold text-sm text-text block">
-            {recordedToday.count} {appLanguage === 'ms' ? 'pesanan' : 'orders'}
+            {analysisToday.count} {appLanguage === 'ms' ? 'pesanan' : 'orders'}
           </span>
           <span className="text-[10px] text-subtext font-semibold">
-            {appLanguage === 'ms' ? 'direkodkan hari ini' : 'recorded today'}
+            {appLanguage === 'ms' ? 'mengikut tarikh analisis' : 'by analysis date'}
           </span>
         </div>
       </div>

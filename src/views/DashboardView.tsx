@@ -5,6 +5,7 @@ import { RefreshCcw, AlertCircle, Clock, X, ChevronDown } from 'lucide-react';
 import { calculateDeadline, generateMessages, parseDateStringToTimestamp, extractPendapatanValue, smartFetchGoogleScript, normalizePhoneDigits, preserveContactUsername, formatPhoneUniversal, parsePhoneAndUsername } from '../utils';
 import { getAnnualSheets, getGlobalScriptUrl, isValidAppsScriptUrl } from '../utils/cloudConfig';
 import { AppState } from '../types';
+import { getAnalysisTimestamp as resolveAnalysisTimestamp } from '../utils/orderRevenue';
 
 const extractId = (input: string) => {
   if (input.includes('docs.google.com/spreadsheets/d/')) {
@@ -12,31 +13,6 @@ const extractId = (input: string) => {
     return match ? match[1] : input;
   }
   return input.trim();
-};
-
-/**
- * Match the lead times in UrgencyGrid. Analysis assigns an order to the
- * calendar date on which work began: due date minus the selected urgency.
- */
-const getUrgencyLeadHours = (order: any): number => {
-  const urgency = String(order.jenis || order.urgency || order.customerJenis || order.pakej || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z]/g, '');
-  const orderType = String(order.order || order.mainType || order.jenisTempahan || '')
-    .trim()
-    .toLowerCase();
-
-  if (urgency.includes('noturgent') || urgency.includes('takurgent') ||
-      urgency.includes('tidakurgent') || urgency.includes('normal') ||
-      urgency.includes('standard')) return 72;
-  if (urgency.includes('semi')) return 48;
-  if (urgency.includes('super')) {
-    // UrgencyGrid uses 1 hour for edits/other orders, 2 hours for new resumes.
-    return orderType.includes('resume') && !orderType.includes('edit') ? 2 : 1;
-  }
-  if (urgency.includes('urgent')) return 24;
-  return 72;
 };
 
 interface SafeResponsiveContainerProps {
@@ -369,30 +345,7 @@ export function DashboardView() {
     const getAnalysisTimestamp = (order: any): number | null => {
       const orderId = String(order.orderId || '').trim();
       const localState = historyOrderStates.get(orderId);
-      const parsedDue = parseDateStringToTimestamp(String(order.due || ''), 0).timestamp;
-      const parsedLocalDue = parseDateStringToTimestamp(String(localState?.customerDue || ''), 0).timestamp;
-      const remoteDue = Number(order.dueTimestamp);
-      const localDue = Number(localState?.dueTimestamp);
-      const dueTimestamp = parsedDue > 0
-        ? parsedDue
-        : remoteDue > 0
-          ? remoteDue
-          : localDue > 0
-            ? localDue
-            : parsedLocalDue;
-      if (!Number.isFinite(dueTimestamp) || dueTimestamp <= 0) return null;
-      const dueYear = new Date(dueTimestamp).getFullYear();
-      if (!Number.isFinite(dueYear) ||
-          (configuredYears.size > 0 && !configuredYears.has(String(dueYear)))) return null;
-
-      // Apply urgency after validating the due year so January orders can land in December.
-
-      const leadHours = getUrgencyLeadHours({
-        ...order,
-        jenis: order.jenis || localState?.customerJenis || localState?.urgency,
-      });
-      const analysisTimestamp = dueTimestamp - leadHours * 60 * 60 * 1000;
-      return analysisTimestamp > 0 ? analysisTimestamp : null;
+      return resolveAnalysisTimestamp(order, localState, configuredYears);
     };
     const invalidOrdersList = orders.filter(order => getAnalysisTimestamp(order) === null);
     const invalidDatesCount = invalidOrdersList.length;
