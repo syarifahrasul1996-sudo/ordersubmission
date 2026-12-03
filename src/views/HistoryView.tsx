@@ -4,7 +4,7 @@ import { AppState, INITIAL_STATE } from '../types';
 import { cn } from '../cn';
 import { Clock, Trash2, Calendar, AlertCircle, RefreshCcw, Save, Bell, Check, Search, Database, Phone, Settings, ChevronDown, ChevronUp, Link, X, ArrowRight, Zap, Code, ExternalLink } from 'lucide-react';
 import { useAppContext } from '../AppContext';
-import { formatPhoneUniversal, getWhatsAppLink, preserveContactUsername, parsePhoneAndUsername, parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, parseMainType, deduplicateHistoryList, reconcileOrdersByUniqueId, extractPendapatanValue, smartFetchGoogleScript } from '../utils';
+import { formatPhoneUniversal, getWhatsAppLink, preserveContactUsername, parsePhoneAndUsername, parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, parseMainType, deduplicateHistoryList, reconcileOrdersByUniqueId, extractPendapatanValue, smartFetchGoogleScript, isTemporaryOrderId, areDueDatesCompatible, normalizeUrgencyForSheet } from '../utils';
 import { getOrderDueTimestamp, isActivePendingOrder } from '../utils/orderWindow';
 import {
   getAnnualSheets,
@@ -333,7 +333,7 @@ export function HistoryView() {
   }, [drafts, searchQuery]);
 
   const filteredTrash = useMemo(() => {
-    const deletedItems = history.filter(item => item?.state?.isDeleted);
+    const deletedItems = reconcileOrdersByUniqueId(history).filter(item => item?.state?.isDeleted);
     if (!searchQuery.trim()) return deletedItems;
     const query = searchQuery.toLowerCase().trim();
     return deletedItems.filter(item => {
@@ -413,8 +413,14 @@ export function HistoryView() {
 
     const spreadsheetId = item.state?.spreadsheetId || state.spreadsheetId;
     const activeUrl = getActiveScriptUrl(spreadsheetId);
+    const primaryOrderId = String(item.state?.orderId || item.id || '').trim();
+    const alternateId = String(
+      (item.id && item.id !== primaryOrderId ? item.id : '') ||
+      (Array.isArray(item.state?.previousOrderIds) ? item.state.previousOrderIds[0] : '') ||
+      ''
+    ).trim();
 
-    if (!item.state?.orderId || !spreadsheetId || !isValidAppsScriptUrl(activeUrl)) {
+    if (!primaryOrderId || !spreadsheetId || !isValidAppsScriptUrl(activeUrl)) {
       setAlertMsg({
         type: 'error',
         message:
@@ -431,18 +437,32 @@ export function HistoryView() {
       const url = new URL(activeUrl);
 
       url.searchParams.append('action', 'get_link');
-      url.searchParams.append('orderId', item.state.orderId);
+      url.searchParams.append('orderId', primaryOrderId);
+      if (alternateId) url.searchParams.append('oldOrderId', alternateId);
+      if (item.state?.customerName) url.searchParams.append('name', String(item.state.customerName));
+      if (item.state?.customerPhone) url.searchParams.append('phone', String(item.state.customerPhone));
+      if (item.state?.customerDue) url.searchParams.append('due', String(item.state.customerDue));
       url.searchParams.append('spreadsheetId', spreadsheetId);
 
       const data = await smartFetchGoogleScript(url);
+      const returnedId = String(data?.orderId || '').trim();
+      const idUpgrade =
+        returnedId && !isTemporaryOrderId(returnedId) && returnedId !== primaryOrderId
+          ? { orderId: returnedId, historyId: returnedId }
+          : {};
 
       if (data.status === 'success' && data.link) {
         updateSpecificHistoryItem(item.id, {
           googleSheetLink: data.link,
-          spreadsheetId
+          orderLink: data.link,
+          spreadsheetId,
+          ...idUpgrade,
         });
         setAlertMsg({ type: 'success', message: appLanguage === 'ms' ? 'Pautan berjaya dikemaskini!' : 'Link successfully updated!' });
       } else if (data.status === 'success') {
+        if (Object.keys(idUpgrade).length > 0) {
+          updateSpecificHistoryItem(item.id, idUpgrade);
+        }
         setAlertMsg({ type: 'info', message: appLanguage === 'ms' ? 'Tiada pautan dijumpai dalam rekod Google Sheet.' : 'No link found in the Google Sheet record.' });
       } else {
         setAlertMsg({ type: 'error', message: 'Error: ' + (data.message || 'Unknown error') });
@@ -460,7 +480,19 @@ export function HistoryView() {
     isRetry = false
   ) => {
     const spreadsheetId = item.state?.spreadsheetId || state.spreadsheetId;
-    const orderId = item.state?.orderId;
+    const orderId = String(
+      item.state?.orderId || (!isTemporaryOrderId(item.id) ? item.id : '') || ''
+    ).trim();
+    const alternateIds = Array.from(
+      new Set(
+        [
+          item.id,
+          ...(Array.isArray(item.state?.previousOrderIds) ? item.state.previousOrderIds : []),
+        ]
+          .map(v => String(v || '').trim())
+          .filter(v => v && v !== orderId)
+      )
+    );
     const newStatus = isRetry ? currentStatus : !currentStatus;
     const now = Date.now();
 
@@ -480,29 +512,85 @@ export function HistoryView() {
     // 2. If spreadsheetId, orderId, and script URL are configured, sync POST-only update with Google Sheets
     const activeUrl = getActiveScriptUrl(spreadsheetId);
     if (spreadsheetId && orderId && isValidAppsScriptUrl(activeUrl)) {
-      const payload = {
+      const payload: Record<string, any> = {
         action: 'update_delivered',
         spreadsheetId,
         orderId,
+        ...(alternateIds[0] ? { oldOrderId: alternateIds[0] } : {}),
+        ...(item.state?.customerName ? { customerName: item.state.customerName } : {}),
+        ...(item.state?.customerPhone ? { customerPhone: item.state.customerPhone } : {}),
+        ...(item.state?.customerDue ? { customerDue: item.state.customerDue } : {}),
+        ...(item.state?.customerOrder ? { customerOrder: item.state.customerOrder } : {}),
         isDelivered: newStatus,
       };
 
       try {
-        const result = await postToGoogleScript(activeUrl, payload);
-        if (result?.status === 'success') {
+        let result = await postToGoogleScript(activeUrl, payload);
+
+        // If the deployed Apps Script returned updated: false, retry any known alternate IDs
+        if (result?.status === 'success' && result?.updated === false && alternateIds.length > 0) {
+          for (const altId of alternateIds) {
+            const altRes = await postToGoogleScript(activeUrl, { ...payload, orderId: altId, oldOrderId: orderId });
+            if (altRes?.status === 'success' && altRes?.updated !== false) {
+              result = altRes;
+              break;
+            }
+          }
+        }
+
+        // If update_delivered still didn't find the row, try full update_order fallback (which uses fallback name+phone+due+order matching)
+        if (result?.status === 'success' && result?.updated === false && item.state?.customerName && item.state?.customerDue) {
+          const parsedDue = parseDueTimestamp(item.state.customerDue);
+          const targetDate = parsedDue ? new Date(parsedDue) : new Date();
+          const monthNamesEn = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+          const monthNamesMs = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
+          const priceVal = extractPendapatanValue(item);
+          const fallbackPayload = {
+            action: 'update_order',
+            oldOrderId: alternateIds[0] || orderId,
+            spreadsheetId,
+            sheetName: `${monthNamesEn[targetDate.getMonth()]} ${targetDate.getFullYear()}`,
+            sheetNameEn: `${monthNamesEn[targetDate.getMonth()]} ${targetDate.getFullYear()}`,
+            sheetNameMs: `${monthNamesMs[targetDate.getMonth()]} ${targetDate.getFullYear()}`,
+            rowData: [
+              newStatus,
+              item.state.customerName || '',
+              item.state.customerPhone || '',
+              item.state.customerOrder || item.state.mainType || 'Resume',
+              item.state.customerTemplate || item.state.template || '',
+              item.state.customerBahasa || '',
+              item.state.customerAddOn || '',
+              normalizeUrgencyForSheet(item.state.customerJenis),
+              item.state.customerDue || '',
+              item.state.orderLink || item.state.googleSheetLink || '',
+              orderId,
+              priceVal > 0 ? String(priceVal) : '',
+            ],
+          };
+          const fallbackRes = await postToGoogleScript(activeUrl, fallbackPayload);
+          if (fallbackRes?.status === 'success') {
+            result = { ...fallbackRes, updated: true };
+          }
+        }
+
+        if (result?.status === 'success' && result?.updated !== false) {
+          const returnedOrderId = String(result?.orderId || '').trim();
           updateSpecificHistoryItem(item.id, {
+            ...(returnedOrderId && !isTemporaryOrderId(returnedOrderId) && returnedOrderId !== orderId
+              ? { orderId: returnedOrderId, historyId: returnedOrderId }
+              : {}),
             syncStatus: 'synced',
             syncLastSuccess: Date.now(),
             syncFailCount: 0,
           });
-          handleGlobalSync(true);
+          handleGlobalSyncRef.current?.(true);
         } else if (result?.status === 'sent_unverified') {
           updateSpecificHistoryItem(item.id, {
             syncStatus: 'sent_unverified',
             syncLastAttempt: Date.now(),
           });
         } else {
-          console.warn('POST update_delivered returned error:', result?.message);
+          console.warn('POST update_delivered could not match row in Sheet:', result);
           addToOfflineQueue(payload, activeUrl, item.id);
           updateSpecificHistoryItem(item.id, {
             syncStatus: 'failed',
@@ -553,17 +641,29 @@ export function HistoryView() {
     await performDeliveredToggle(item, currentStatus, isRetry);
   };
 
-  const deleteOrderFromCloud = async (spreadsheetId: string, orderId: string) => {
+  const deleteOrderFromCloud = async (
+    spreadsheetId: string,
+    orderId: string,
+    oldOrderId?: string,
+    customerMeta?: { customerName?: string; customerPhone?: string; customerDue?: string; customerOrder?: string }
+  ) => {
     const activeUrl = getActiveScriptUrl(spreadsheetId);
     if (spreadsheetId && orderId && isValidAppsScriptUrl(activeUrl)) {
-      const payload = {
+      const payload: Record<string, any> = {
         action: 'delete_order',
         spreadsheetId,
         orderId,
+        ...(oldOrderId && oldOrderId !== orderId ? { oldOrderId } : {}),
+        ...(customerMeta?.customerName ? { customerName: customerMeta.customerName } : {}),
+        ...(customerMeta?.customerPhone ? { customerPhone: customerMeta.customerPhone } : {}),
+        ...(customerMeta?.customerDue ? { customerDue: customerMeta.customerDue } : {}),
+        ...(customerMeta?.customerOrder ? { customerOrder: customerMeta.customerOrder } : {}),
       };
       try {
         const resp = await postToGoogleScript(activeUrl, payload);
-        if (resp?.status === 'error') {
+        if (resp?.status === 'success' && resp?.deleted === false && oldOrderId && oldOrderId !== orderId) {
+          await postToGoogleScript(activeUrl, { ...payload, orderId: oldOrderId });
+        } else if (resp?.status === 'error') {
           console.warn('POST delete_order rejected:', resp.message);
           addToOfflineQueue(payload, activeUrl);
         }
@@ -575,12 +675,16 @@ export function HistoryView() {
   };
 
   const handleGlobalSync = async (silent = false) => {
+    const latestAnnualSheets = getAnnualSheets();
+    const effectiveSheets = latestAnnualSheets.length > 0 ? latestAnnualSheets : annualSheets;
+    const latestGlobalScriptUrl = getGlobalScriptUrl() || globalScriptUrl;
+
     // Collect all active annual sheets with valid script URL
-    const activeConfigs = annualSheets.filter(
+    const activeConfigs = effectiveSheets.filter(
       sheet =>
         sheet.spreadsheetId &&
         sheet.spreadsheetId.trim() !== '' &&
-        isValidAppsScriptUrl(sheet.scriptUrl.trim() || globalScriptUrl)
+        isValidAppsScriptUrl(sheet.scriptUrl.trim() || latestGlobalScriptUrl)
     );
 
     if (activeConfigs.length === 0) {
@@ -610,7 +714,7 @@ export function HistoryView() {
       const fetchPromises = activeConfigs.map(async (sheet) => {
         const rawId = sheet.spreadsheetId.trim();
         const sId = extractId(rawId);
-        const sUrl = sheet.scriptUrl.trim() || globalScriptUrl;
+        const sUrl = sheet.scriptUrl.trim() || latestGlobalScriptUrl;
 
         const url = new URL(sUrl);
 
@@ -640,24 +744,40 @@ export function HistoryView() {
 
 
           for (const orderData of res.orders) {
+            const rawSheetOrderId = String(orderData.orderId ?? '').trim();
             const generatedOrderId =
-              orderData.orderId ||
+              rawSheetOrderId ||
               `SYNC-${orderData.name || 'UNKNOWN'}-${orderData.phone || ''}-${orderData.due || ''}`
                 .replace(/\s+/g, '-')
                 .replace(/[^a-zA-Z0-9-]/g, '');
 
             // Use the up-to-date deletedOrderIds ref to skip any deleted items
-            if (deletedOrderIdsRef.current.includes(generatedOrderId)) {
+            if (
+              deletedOrderIdsRef.current.includes(generatedOrderId) ||
+              (rawSheetOrderId && deletedOrderIdsRef.current.includes(rawSheetOrderId))
+            ) {
               continue;
             }
 
             const normSheetName = normalizeNameStr(orderData.name);
             const normSheetPhone = normalizePhoneDigits(orderData.phone);
-            const normSheetOrderId = String(orderData.orderId || '').trim();
+            const normSheetOrderId = rawSheetOrderId;
+            const dueTs = parseDueTimestamp(orderData.due);
+            const sheetHasPermanentId = !isTemporaryOrderId(normSheetOrderId);
 
             const existingIdx = updatedHistory.findIndex(h => {
               const hOrderId = String(h.state?.orderId || '').trim();
               const hId = String(h.id || '').trim();
+              const hPrevIds = Array.isArray(h.state?.previousOrderIds) ? h.state.previousOrderIds : [];
+              const localCanonicalId = !isTemporaryOrderId(hOrderId)
+                ? hOrderId
+                : (!isTemporaryOrderId(hId) ? hId : '');
+              const dueCompatible = areDueDatesCompatible(
+                h.state?.customerDue,
+                h.state?.dueTimestamp,
+                orderData.due,
+                dueTs
+              );
 
               // 1. Direct Order ID match
               if (
@@ -665,6 +785,26 @@ export function HistoryView() {
                 (normSheetOrderId && (hOrderId === normSheetOrderId || hId === normSheetOrderId))
               ) {
                 return true;
+              }
+
+              // 1b. Previous / upgraded order ID match
+              if (
+                (generatedOrderId && hPrevIds.includes(generatedOrderId)) ||
+                (normSheetOrderId && hPrevIds.includes(normSheetOrderId))
+              ) {
+                if (!localCanonicalId || !sheetHasPermanentId || localCanonicalId === normSheetOrderId || dueCompatible) {
+                  return true;
+                }
+              }
+
+              // Guard: do not cross-match two distinct permanent orders for repeat customers with different due dates
+              if (
+                localCanonicalId &&
+                sheetHasPermanentId &&
+                localCanonicalId !== normSheetOrderId &&
+                !dueCompatible
+              ) {
+                return false;
               }
 
               // 2. Match by Name + Phone (if phone digits exist)
@@ -690,8 +830,6 @@ export function HistoryView() {
 
               return false;
             });
-
-            const dueTs = parseDueTimestamp(orderData.due);
 
             let parsedName = orderData.name ? String(orderData.name).trim() : '';
             parsedName = parsedName.replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.substring(1).toLowerCase());
@@ -731,13 +869,14 @@ export function HistoryView() {
               const existingItem = updatedHistory[existingIdx];
 
               if (existingItem.state?.isDeleted) {
-                const activeSheet = annualSheets.find(s => s.spreadsheetId === res.spreadsheetId);
-                if (activeSheet) {
+                const activeSheet = effectiveSheets.find(s => extractSheetIdUtil(s.spreadsheetId) === res.spreadsheetId);
+                const resolvedScript = activeSheet?.scriptUrl?.trim() || latestGlobalScriptUrl;
+                if (activeSheet && isValidAppsScriptUrl(resolvedScript)) {
                   addToOfflineQueue({
                     action: 'delete_order',
                     spreadsheetId: res.spreadsheetId,
                     orderId: generatedOrderId
-                  }, activeSheet.scriptUrl);
+                  }, resolvedScript);
                 }
                 continue;
               }
@@ -747,8 +886,17 @@ export function HistoryView() {
                 newState.customerPhone, localState.customerPhone || localState.phone
               );
 
+              const canonicalId = !isTemporaryOrderId(generatedOrderId)
+                ? generatedOrderId
+                : (!isTemporaryOrderId(existingItem.id) ? String(existingItem.id).trim() : generatedOrderId);
+
+              if (deletedOrderIdsRef.current.includes(canonicalId)) {
+                continue;
+              }
+
               const hasDiff =
-                String(localState.orderId || '') !== generatedOrderId ||
+                String(existingItem.id || '').trim() !== canonicalId ||
+                String(localState.orderId || '').trim() !== canonicalId ||
                 !!localState.isDelivered !== !!newState.isDelivered ||
                 String(localState.customerName || '').trim() !== String(newState.customerName || '').trim() ||
                 String(localState.customerPhone || '').trim() !== String(newState.customerPhone || '').trim() ||
@@ -768,18 +916,28 @@ export function HistoryView() {
 
                 if (!recentlyToggledOrEdited) {
                   const finalLink = (orderData.link || '').trim() || localState.orderLink || localState.googleSheetLink || '';
+                  const prevIdSet = new Set<string>(
+                    Array.isArray(localState.previousOrderIds) ? localState.previousOrderIds : []
+                  );
+                  [existingItem.id, localState.orderId, localState.historyId].forEach(cand => {
+                    const s = String(cand || '').trim();
+                    if (s && s !== canonicalId) prevIdSet.add(s);
+                  });
+                  const previousOrderIds = Array.from(prevIdSet).slice(-20);
+
                   updatedHistory[existingIdx] = {
                     ...existingItem,
-                    id: String(existingItem.id || '').startsWith('SYNC-')
-                      ? generatedOrderId
-                      : existingItem.id,
+                    id: canonicalId,
                     state: {
                       ...INITIAL_STATE,
                       ...localState,
                       ...newState,
                       orderLink: finalLink,
                       googleSheetLink: finalLink,
-                      orderId: generatedOrderId,
+                      historyId: canonicalId,
+                      orderId: canonicalId,
+                      ...(previousOrderIds.length > 0 ? { previousOrderIds } : {}),
+                      lastModifiedLocally: currentNow,
                       syncStatus: 'synced'
                     }
                   };
@@ -793,7 +951,9 @@ export function HistoryView() {
     timestamp: currentNow,
     state: {
       ...INITIAL_STATE,
-      ...newState
+      ...newState,
+      historyId: generatedOrderId,
+      lastModifiedLocally: currentNow
     },
     messages: []
   });
@@ -819,10 +979,20 @@ export function HistoryView() {
       if (failed.length > 0) {
         if (!silent) {
           const failedYears = failed.map(f => f.year || 'UNKNOWN').join(', ');
+          const firstErr = String(failed.find(f => f.error)?.error || '');
+          const isAuthErr = /unauthorized|invalid or missing credentials|401/i.test(firstErr);
           setSyncErrorToast({
-            message: appLanguage === 'ms'
-              ? `Gagal menyelaraskan database bagi tahun: ${failedYears}`
-              : `Failed to sync database for years: ${failedYears}`,
+            message: isAuthErr
+              ? (appLanguage === 'ms'
+                  ? `Gagal menyelaraskan (${failedYears}): Kunci rahsia Apps Script (APPS_SCRIPT_SECRET) tiada atau salah. Sila isi di Sejarah > Tetapan Database.`
+                  : `Sync failed (${failedYears}): Missing or invalid APPS_SCRIPT_SECRET. Enter it in History > Database Settings.`)
+              : firstErr
+                ? (appLanguage === 'ms'
+                    ? `Gagal menyelaraskan database (${failedYears}): ${firstErr}`
+                    : `Failed to sync database (${failedYears}): ${firstErr}`)
+                : (appLanguage === 'ms'
+                    ? `Gagal menyelaraskan database bagi tahun: ${failedYears}`
+                    : `Failed to sync database for years: ${failedYears}`),
             visible: true
           });
         }
@@ -851,20 +1021,23 @@ export function HistoryView() {
     }
   };
 
+  const handleGlobalSyncRef = useRef(handleGlobalSync);
+  handleGlobalSyncRef.current = handleGlobalSync;
+
   useEffect(() => {
     if (navigator.onLine) {
-      handleGlobalSync(true);
+      handleGlobalSyncRef.current(true);
     }
 
     const interval = setInterval(() => {
       if (navigator.onLine) {
-        handleGlobalSync(true);
+        handleGlobalSyncRef.current(true);
       }
     }, 30000);
 
     const handleFocus = () => {
       if (navigator.onLine) {
-        handleGlobalSync(true);
+        handleGlobalSyncRef.current(true);
       }
     };
 
@@ -1021,10 +1194,11 @@ export function HistoryView() {
         .replace(/\s+/g, '-')
         .replace(/[^a-zA-Z0-9-]/g, '');
 
-    // Check if we already have this in local history (by generatedOrderId or orderId) to avoid creating a duplicate card
+    // Check if we already have this in local history (by generatedOrderId, orderId, or previousOrderIds) to avoid creating a duplicate card
     const localMatch = history.find(item => 
       item.id === generatedOrderId || 
-      (item.state?.orderId && item.state.orderId === generatedOrderId)
+      (item.state?.orderId && item.state.orderId === generatedOrderId) ||
+      (Array.isArray(item.state?.previousOrderIds) && item.state.previousOrderIds.includes(generatedOrderId))
     );
 
     if (localMatch) {
@@ -1078,7 +1252,7 @@ export function HistoryView() {
   ) => {
     const spreadsheetId = orderData.spreadsheetId || state.spreadsheetId;
     const scriptUrl = orderData.scriptUrl || getActiveScriptUrl(spreadsheetId);
-    const orderId = orderData.orderId;
+    const orderId = String(orderData.orderId || orderData.generatedId || '').trim();
     const currentStatus = !!orderData.isDelivered;
     const newStatus = isRetry ? currentStatus : !currentStatus;
 
@@ -1105,7 +1279,12 @@ export function HistoryView() {
     );
 
     // If it exists in local history too, update there
-    const existingIdx = history.findIndex((h) => h.state?.orderId === orderId);
+    const existingIdx = history.findIndex(
+      (h) =>
+        h.id === orderId ||
+        h.state?.orderId === orderId ||
+        (Array.isArray(h.state?.previousOrderIds) && h.state.previousOrderIds.includes(orderId))
+    );
     if (existingIdx !== -1) {
       updateSpecificHistoryItem(history[existingIdx].id, {
         isDelivered: newStatus,
@@ -1114,19 +1293,25 @@ export function HistoryView() {
       });
     }
 
-    const payload = {
+    const payload: Record<string, any> = {
       action: 'update_delivered',
       spreadsheetId,
       orderId,
+      ...(orderData.name ? { customerName: orderData.name } : {}),
+      ...(orderData.phone ? { customerPhone: orderData.phone } : {}),
+      ...(orderData.due ? { customerDue: orderData.due } : {}),
+      ...(orderData.order ? { customerOrder: orderData.order } : {}),
       isDelivered: newStatus,
     };
 
     try {
       const result = await postToGoogleScript(scriptUrl, payload);
-      if (result?.status === 'success') {
+      if (result?.status === 'success' && result?.updated !== false) {
+        const returnedId = String(result?.orderId || '').trim();
         setRemoteResults((prev) =>
           prev.map((item, idx) => (idx === index ? {
             ...item,
+            ...(returnedId ? { orderId: returnedId } : {}),
             syncStatus: 'synced',
             syncLastSuccess: Date.now(),
             syncFailCount: 0
@@ -1134,6 +1319,7 @@ export function HistoryView() {
         );
         if (existingIdx !== -1) {
           updateSpecificHistoryItem(history[existingIdx].id, {
+            ...(returnedId && !isTemporaryOrderId(returnedId) ? { orderId: returnedId, historyId: returnedId } : {}),
             syncStatus: 'synced',
             syncLastSuccess: Date.now(),
             syncFailCount: 0
@@ -1158,7 +1344,7 @@ export function HistoryView() {
           });
         }
       } else {
-        throw new Error(result?.message || 'Update failed');
+        throw new Error(result?.message || 'Row not found or update failed');
       }
     } catch (postErr) {
       console.error("POST delivered status update failed, queuing for offline:", postErr);
@@ -1504,9 +1690,13 @@ export function HistoryView() {
                 );
               }
 
+              const seenMatchedKeys = new Set<string>();
               return (
                 <div className="space-y-2">
-                  {matchedItems.map((item) => {
+                  {matchedItems.map((item, idx) => {
+                  const baseKey = String(item.id || item.state?.orderId || `order-${idx}`).trim() || `order-${idx}`;
+                  const uniqueItemKey = seenMatchedKeys.has(baseKey) ? `${baseKey}__${idx}` : baseKey;
+                  seenMatchedKeys.add(uniqueItemKey);
                   const lastEditedDateObj = new Date(item.timestamp || Date.now());
                   const formattedLastEditedDate = lastEditedDateObj.toLocaleString(
                     appLanguage === 'ms' ? 'ms-MY' : 'en-US',
@@ -1553,7 +1743,7 @@ export function HistoryView() {
 
                   return (
                     <div
-                      key={item.id}
+                      key={uniqueItemKey}
                       onClick={() => loadOrder(item)}
                       className={`bg-surface border relative overflow-hidden ${
                         isDelivered
@@ -1638,12 +1828,22 @@ export function HistoryView() {
                                 onConfirm: async () => {
                                   setConfirmAction(null);
                                   const spreadsheetId = item.state?.spreadsheetId || state.spreadsheetId;
-                                  const orderId = item.state?.orderId;
+                                  const orderId = String(item.state?.orderId || item.id || '').trim();
+                                  const oldOrderId = String(
+                                    (item.id && item.id !== orderId ? item.id : '') ||
+                                    (Array.isArray(item.state?.previousOrderIds) ? item.state.previousOrderIds[0] : '') ||
+                                    ''
+                                  ).trim();
                                   if (spreadsheetId && orderId) {
-                                    await deleteOrderFromCloud(spreadsheetId, orderId);
+                                    await deleteOrderFromCloud(spreadsheetId, orderId, oldOrderId, {
+                                      customerName: item.state?.customerName,
+                                      customerPhone: item.state?.customerPhone,
+                                      customerDue: item.state?.customerDue,
+                                      customerOrder: item.state?.customerOrder,
+                                    });
                                   }
                                   deleteOrderFromHistory(item.id);
-                                  handleGlobalSync(true);
+                                  handleGlobalSyncRef.current?.(true);
                                 }
                               });
                             }}
@@ -1865,7 +2065,7 @@ export function HistoryView() {
           </div>
         ) : (
           <div className="space-y-2.5">
-            {filteredDrafts.map((draft) => {
+            {filteredDrafts.map((draft, idx) => {
               const date = new Date(draft.timestamp);
               const formattedDate = date.toLocaleString(appLanguage === 'ms' ? 'ms-MY' : 'en-US', {
                 day: 'numeric',
@@ -1876,7 +2076,7 @@ export function HistoryView() {
 
               return (
                 <div
-                  key={draft.id}
+                  key={`${String(draft.id || 'draft').trim() || 'draft'}-${idx}`}
                   onClick={() => loadDraft(draft)}
                   className="bg-surface border border-gray-200/60 rounded-xl p-3 flex flex-col space-y-2 hover:border-blue-300 hover:bg-blue-50/5 cursor-pointer active:scale-[0.995] transition-all shadow-sm"
                 >
@@ -2542,14 +2742,14 @@ export function HistoryView() {
               </div>
 
               <div className="space-y-3">
-                {deletedItems.map((item) => {
+                {deletedItems.map((item, idx) => {
                   const customerName = item.state?.customerName || item.state?.name || 'Unknown';
                   const dateStr = item.timestamp ? new Date(item.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '';
-                  const orderIdHex = item.state?.orderId || item.id;
+                  const orderIdHex = String(item.state?.orderId || item.id || '');
                   
                   return (
                     <div
-                      key={item.id}
+                      key={`${String(item.id || orderIdHex || 'trash').trim() || 'trash'}-${idx}`}
                       className="bg-surface border border-gray-100 dark:border-gray-800/40 rounded-2xl p-4 shadow-sm flex flex-col space-y-3.5 hover:border-gray-200 transition-all duration-150 animate-fade-in"
                     >
                       <div className="flex items-start justify-between">

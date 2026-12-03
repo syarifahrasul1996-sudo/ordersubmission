@@ -1,6 +1,17 @@
 import React, { useEffect, useRef } from 'react';
 import type { OrderHistoryItem, AppState } from '../types';
-import { parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, preserveContactUsername, parseMainType, deduplicateHistoryList, extractPendapatanValue, smartFetchGoogleScript } from '../utils';
+import {
+  parseDateStringToTimestamp,
+  normalizeNameStr,
+  normalizePhoneDigits,
+  preserveContactUsername,
+  parseMainType,
+  deduplicateHistoryList,
+  extractPendapatanValue,
+  smartFetchGoogleScript,
+  isTemporaryOrderId,
+  areDueDatesCompatible,
+} from '../utils';
 
 import { getActiveScriptUrl, getAnnualSheets, extractSpreadsheetId as extractId, isValidAppsScriptUrl } from './cloudConfig';
 import { safeGetLocalStorage, safeSetLocalStorage } from './storage';
@@ -140,23 +151,39 @@ export async function silentBackgroundSync(
         if (!res.success) continue;
 
         for (const orderData of res.orders) {
+          const rawSheetOrderId = String(orderData.orderId ?? '').trim();
           const generatedOrderId =
-            orderData.orderId ||
+            rawSheetOrderId ||
             `SYNC-${orderData.name || 'UNKNOWN'}-${orderData.phone || ''}-${orderData.due || ''}`
               .replace(/\s+/g, '-')
               .replace(/[^a-zA-Z0-9-]/g, '');
 
-          if (deletedOrderIds.includes(generatedOrderId)) {
+          if (
+            deletedOrderIds.includes(generatedOrderId) ||
+            (rawSheetOrderId && deletedOrderIds.includes(rawSheetOrderId))
+          ) {
             continue;
           }
 
           const normSheetName = normalizeNameStr(orderData.name);
           const normSheetPhone = normalizePhoneDigits(orderData.phone);
-          const normSheetOrderId = String(orderData.orderId || '').trim();
+          const normSheetOrderId = rawSheetOrderId;
+          const dueTs = parseDueTimestamp(orderData.due);
+          const sheetHasPermanentId = !isTemporaryOrderId(normSheetOrderId);
 
           const existingIdx = updatedHistory.findIndex(h => {
             const hOrderId = String(h.state?.orderId || '').trim();
             const hId = String(h.id || '').trim();
+            const hPrevIds = Array.isArray(h.state?.previousOrderIds) ? h.state.previousOrderIds : [];
+            const localCanonicalId = !isTemporaryOrderId(hOrderId)
+              ? hOrderId
+              : (!isTemporaryOrderId(hId) ? hId : '');
+            const dueCompatible = areDueDatesCompatible(
+              h.state?.customerDue,
+              h.state?.dueTimestamp,
+              orderData.due,
+              dueTs
+            );
 
             // 1. Exact order ID match
             if (
@@ -164,6 +191,26 @@ export async function silentBackgroundSync(
               (normSheetOrderId && (hOrderId === normSheetOrderId || hId === normSheetOrderId))
             ) {
               return true;
+            }
+
+            // 1b. Previous / upgraded order ID match (guarded if both have distinct permanent IDs for different due dates)
+            if (
+              (generatedOrderId && hPrevIds.includes(generatedOrderId)) ||
+              (normSheetOrderId && hPrevIds.includes(normSheetOrderId))
+            ) {
+              if (!localCanonicalId || !sheetHasPermanentId || localCanonicalId === normSheetOrderId || dueCompatible) {
+                return true;
+              }
+            }
+
+            // Guard: never cross-match two distinct permanent orders for repeat customers with different due dates
+            if (
+              localCanonicalId &&
+              sheetHasPermanentId &&
+              localCanonicalId !== normSheetOrderId &&
+              !dueCompatible
+            ) {
+              return false;
             }
 
             // 2. Name + Phone match (if phone exists)
@@ -190,7 +237,6 @@ export async function silentBackgroundSync(
             return false;
           });
 
-          const dueTs = parseDueTimestamp(orderData.due);
           let parsedName = orderData.name ? String(orderData.name).trim() : '';
           parsedName = parsedName.replace(
             /\w\S*/g,
@@ -238,8 +284,17 @@ export async function silentBackgroundSync(
               newState.customerPhone, localState.customerPhone || localState.phone
             );
 
+            const canonicalId = !isTemporaryOrderId(generatedOrderId)
+              ? generatedOrderId
+              : (!isTemporaryOrderId(existingItem.id) ? String(existingItem.id).trim() : generatedOrderId);
+
+            if (deletedOrderIds.includes(canonicalId)) {
+              continue;
+            }
+
             const hasDiff =
-              String(localState.orderId || '') !== generatedOrderId ||
+              String(existingItem.id || '').trim() !== canonicalId ||
+              String(localState.orderId || '').trim() !== canonicalId ||
               !!localState.isDelivered !== !!newState.isDelivered ||
               String(localState.customerName || '').trim() !==
                 String(newState.customerName || '').trim() ||
@@ -272,18 +327,28 @@ export async function silentBackgroundSync(
                   localState.orderLink ||
                   localState.googleSheetLink ||
                   '';
+                const prevIdSet = new Set<string>(
+                  Array.isArray(localState.previousOrderIds) ? localState.previousOrderIds : []
+                );
+                [existingItem.id, localState.orderId, localState.historyId].forEach(cand => {
+                  const s = String(cand || '').trim();
+                  if (s && s !== canonicalId) prevIdSet.add(s);
+                });
+                const previousOrderIds = Array.from(prevIdSet).slice(-20);
+
                 updatedHistory[existingIdx] = {
                   ...existingItem,
-                  id: String(existingItem.id || '').startsWith('SYNC-')
-                    ? generatedOrderId
-                    : existingItem.id,
+                  id: canonicalId,
                   state: {
                     ...INITIAL_STATE,
                     ...localState,
                     ...newState,
+                    historyId: canonicalId,
+                    orderId: canonicalId,
+                    ...(previousOrderIds.length > 0 ? { previousOrderIds } : {}),
                     orderLink: finalLink,
                     googleSheetLink: finalLink,
-                    orderId: generatedOrderId,
+                    lastModifiedLocally: currentNow,
                     syncStatus: 'synced'
                   }
                 };
@@ -296,7 +361,9 @@ export async function silentBackgroundSync(
               timestamp: currentNow,
               state: {
                 ...INITIAL_STATE,
-                ...newState
+                ...newState,
+                historyId: generatedOrderId,
+                lastModifiedLocally: currentNow
               },
               messages: []
             });

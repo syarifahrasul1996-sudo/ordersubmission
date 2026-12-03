@@ -322,8 +322,8 @@ export function SettingsDropdown() {
                   {appLanguage === 'ms' ? 'Tiada maklumat hubungan yang perlu disemak.' : 'No contact details flagged for review.'}
                 </p>
               )}
-              {contactIssues.map(({ item, phone, issue }) => (
-                <button type="button" key={item.id} onClick={() => { setShowContactIssues(false); loadOrder(item); }}
+              {contactIssues.map(({ item, phone, issue }, idx) => (
+                <button type="button" key={`${String(item.id || item.state?.orderId || 'issue')}-${idx}`} onClick={() => { setShowContactIssues(false); loadOrder(item); }}
                   className="block w-full rounded-lg p-3 text-left hover:bg-primary/10">
                   <span className="block text-sm font-bold text-text">{item.state?.customerName || item.state?.name || item.state?.orderId || '—'}</span>
                   <span className="block text-xs text-text">{String(phone || '—')} · {item.state?.customerDue || '—'}</span>

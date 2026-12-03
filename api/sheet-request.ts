@@ -20,12 +20,23 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return sendJson(res, 400, { error: "Invalid order request" });
   }
 
+  const serverSecret = (process.env.APPS_SCRIPT_SECRET || "").trim();
+  const finalTarget = new URL(target.toString());
+  let finalPayload = body.payload;
+  if (serverSecret) {
+    if (isWrite && finalPayload && !finalPayload.secret) {
+      finalPayload = { ...finalPayload, secret: serverSecret };
+    } else if (!isWrite && !finalTarget.searchParams.has("secret")) {
+      finalTarget.searchParams.set("secret", serverSecret);
+    }
+  }
+
   const signal = AbortSignal.timeout(45000);
   try {
-    let upstream = await fetch(target, {
+    let upstream = await fetch(finalTarget, {
       method: isWrite ? "POST" : "GET",
       headers: isWrite ? { "Content-Type": "text/plain;charset=utf-8" } : undefined,
-      body: isWrite ? JSON.stringify(body.payload) : undefined,
+      body: isWrite ? JSON.stringify(finalPayload) : undefined,
       redirect: "manual",
       signal,
     });

@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useAppContext } from '../AppContext';
 import { INITIAL_STATE, OrderHistoryItem } from '../types';
+import { reconcileOrdersByUniqueId } from '../utils';
 import { getOrderDueTimestamp } from '../utils/orderWindow';
 import { 
   getFCMStatus, 
@@ -310,21 +311,24 @@ export function NotificationsDropdown() {
     }
 
     // 3. Active Order Deadlines & Alerts (Local + Remote Synced)
-    const activeOrders = history.filter(h => 
+    const reconciledHistory = reconcileOrdersByUniqueId(history);
+    const activeOrders = reconciledHistory.filter(h => 
       !h.state?.isDeleted && 
       !h.state?.isDelivered && 
-      !deletedOrderIds.includes(h.id) &&
-      (!h.state?.orderId || !deletedOrderIds.includes(h.state.orderId))
+      !deletedOrderIds.includes(String(h.id ?? '').trim()) &&
+      (!h.state?.orderId || !deletedOrderIds.includes(String(h.state.orderId).trim()))
     );
 
     const localKeySet = new Set<string>();
-    history.forEach(h => {
-      localKeySet.add(h.id);
-      if (h.state?.orderId) localKeySet.add(h.state.orderId);
+    reconciledHistory.forEach(h => {
+      const hid = String(h.id ?? '').trim();
+      const oid = String(h.state?.orderId ?? '').trim();
+      if (hid) localKeySet.add(hid);
+      if (oid) localKeySet.add(oid);
     });
 
     activeOrders.forEach(order => {
-      const state = order.state || {};
+      const state = (order.state || {}) as Partial<OrderHistoryItem['state']>;
       const { customerName, mainType, subType, googleSheetLink } = state;
       const dueTimestamp = getOrderDueTimestamp(order);
       const orderName = customerName || (mainType ? `${mainType} ${subType || ''}` : 'Tempahan');
@@ -457,7 +461,13 @@ export function NotificationsDropdown() {
       }
     });
 
-    return list;
+    const seenNotificationIds = new Set<string>();
+    return list.filter((item) => {
+      const nid = String(item.id ?? '').trim();
+      if (!nid || seenNotificationIds.has(nid)) return false;
+      seenNotificationIds.add(nid);
+      return true;
+    });
   }, [history, remoteReminders, recentSyncedAlerts, myDeviceId, deletedOrderIds, queueSize, drafts, appLanguage, nowTick]);
 
   const visibleNotifications = useMemo(
@@ -630,14 +640,14 @@ export function NotificationsDropdown() {
               {/* Notification List */}
               <div className="max-h-[58dvh] sm:max-h-[22rem] overflow-y-auto divide-y divide-gray-100 dark:divide-zinc-800/70">
                 {visibleNotifications.length > 0 ? (
-                  visibleNotifications.map((item) => {
+                  visibleNotifications.map((item, idx) => {
                     const isUnread = !readIds.includes(item.id);
                     const badgeInfo = getSeverityBadge(item.severity);
                     const IconComponent = badgeInfo.icon;
 
                     return (
                       <div
-                        key={item.id}
+                        key={`${String(item.id || 'notif')}-${idx}`}
                         onClick={() => handleNotificationClick(item)}
                         className={cn(
                           "px-4 py-3 transition-colors flex items-start space-x-3 cursor-pointer text-left",
@@ -878,12 +888,12 @@ export function NotificationsDropdown() {
 
                 {syncedDevices.length > 0 ? (
                   <div className="divide-y divide-gray-200/70 dark:divide-zinc-800/80 bg-white dark:bg-zinc-950/60 rounded-lg border border-gray-200/70 dark:border-zinc-800 overflow-hidden">
-                    {syncedDevices.map((dev) => {
+                    {syncedDevices.map((dev, idx) => {
                       const isThisDevice =
                         (dev.deviceId && dev.deviceId === myDeviceId) ||
                         (registeredFid && dev.fidSuffix && registeredFid.endsWith(dev.fidSuffix));
                       return (
-                        <div key={dev.id} className="px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]">
+                        <div key={`${String(dev.id || dev.deviceId || 'device')}-${idx}`} className="px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]">
                           <div className="flex items-center space-x-2 min-w-0">
                             <span
                               className={cn(

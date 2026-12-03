@@ -140,40 +140,153 @@ function doPost(e) {
     var sheets = ss.getSheets();
 
     if (action === "delete_order") {
-      var orderId = data.orderId;
-      if (!orderId) {
+      var orderId = String(data.orderId || "").trim();
+      var oldOrderIdDel = String(data.oldOrderId || "").trim();
+      if (!orderId && !oldOrderIdDel) {
         return jsonResponse("error", "Missing orderId");
       }
+      var optionalContentDel = data.customerName ? {
+        name: data.customerName,
+        phone: data.customerPhone || "",
+        due: data.customerDue || "",
+        order: data.customerOrder || ""
+      } : null;
+
       var deleted = false;
-      for (var s = 0; s < sheets.length; s++) {
-        var sheet = sheets[s];
-        var row = findRowByOrderId(sheet, orderId);
-        if (row) {
-          sheet.deleteRow(row);
-          deleted = true;
-          break;
+      var matchedOrderIdDel = orderId || oldOrderIdDel;
+
+      if (orderId) {
+        for (var s = 0; s < sheets.length; s++) {
+          var sheet = sheets[s];
+          var row = findRowByOrderId(sheet, orderId, optionalContentDel);
+          if (row) {
+            matchedOrderIdDel = String(sheet.getRange(row, 11).getValue() || "").trim() || orderId;
+            sheet.deleteRow(row);
+            deleted = true;
+            break;
+          }
         }
       }
-      return jsonResponse("success", "Deleted order " + orderId, { deleted: deleted });
+
+      if (!deleted && oldOrderIdDel && oldOrderIdDel !== orderId) {
+        for (var s2 = 0; s2 < sheets.length; s2++) {
+          var sheet2 = sheets[s2];
+          var row2 = findRowByOrderId(sheet2, oldOrderIdDel, optionalContentDel);
+          if (row2) {
+            matchedOrderIdDel = String(sheet2.getRange(row2, 11).getValue() || "").trim() || oldOrderIdDel;
+            sheet2.deleteRow(row2);
+            deleted = true;
+            break;
+          }
+        }
+      }
+
+      if (!deleted && optionalContentDel && optionalContentDel.name) {
+        for (var s3 = 0; s3 < sheets.length; s3++) {
+          var sheet3 = sheets[s3];
+          var row3 = findRowByFallbackKey(
+            sheet3,
+            optionalContentDel.name,
+            optionalContentDel.phone,
+            optionalContentDel.due,
+            optionalContentDel.order
+          );
+          if (row3) {
+            matchedOrderIdDel = String(sheet3.getRange(row3, 11).getValue() || "").trim() || matchedOrderIdDel;
+            sheet3.deleteRow(row3);
+            deleted = true;
+            break;
+          }
+        }
+      }
+
+      return jsonResponse("success", "Deleted order " + matchedOrderIdDel, {
+        deleted: deleted,
+        orderId: matchedOrderIdDel
+      });
     }
 
     if (action === "update_delivered") {
-      var orderId = data.orderId;
+      var orderId = String(data.orderId || "").trim();
+      var oldOrderIdUpd = String(data.oldOrderId || "").trim();
       var isDelivered = data.isDelivered === true || data.isDelivered === "true" || data.isDelivered === 1 || data.isDelivered === "1";
-      if (!orderId) {
+      if (!orderId && !oldOrderIdUpd) {
         return jsonResponse("error", "Missing orderId");
       }
+      var optionalContentUpd = data.customerName ? {
+        name: data.customerName,
+        phone: data.customerPhone || "",
+        due: data.customerDue || "",
+        order: data.customerOrder || ""
+      } : null;
+
       var updated = false;
-      for (var s = 0; s < sheets.length; s++) {
-        var sheet = sheets[s];
-        var row = findRowByOrderId(sheet, orderId);
-        if (row) {
-          sheet.getRange(row, 1).setValue(isDelivered);
-          updated = true;
-          break;
+      var matchedSheet = null;
+      var matchedRow = null;
+
+      if (orderId) {
+        for (var s = 0; s < sheets.length; s++) {
+          var sheet = sheets[s];
+          var row = findRowByOrderId(sheet, orderId, optionalContentUpd);
+          if (row) {
+            matchedSheet = sheet;
+            matchedRow = row;
+            break;
+          }
         }
       }
-      return jsonResponse("success", "Updated delivered status for " + orderId, { updated: updated, isDelivered: isDelivered });
+
+      if (!matchedRow && oldOrderIdUpd && oldOrderIdUpd !== orderId) {
+        for (var s2 = 0; s2 < sheets.length; s2++) {
+          var sheet2 = sheets[s2];
+          var row2 = findRowByOrderId(sheet2, oldOrderIdUpd, optionalContentUpd);
+          if (row2) {
+            matchedSheet = sheet2;
+            matchedRow = row2;
+            break;
+          }
+        }
+      }
+
+      if (!matchedRow && optionalContentUpd && optionalContentUpd.name) {
+        for (var s3 = 0; s3 < sheets.length; s3++) {
+          var sheet3 = sheets[s3];
+          var row3 = findRowByFallbackKey(
+            sheet3,
+            optionalContentUpd.name,
+            optionalContentUpd.phone,
+            optionalContentUpd.due,
+            optionalContentUpd.order
+          );
+          if (row3) {
+            matchedSheet = sheet3;
+            matchedRow = row3;
+            break;
+          }
+        }
+      }
+
+      var matchedOrderId = orderId || oldOrderIdUpd;
+      if (matchedSheet && matchedRow) {
+        matchedSheet.getRange(matchedRow, 1).setValue(isDelivered);
+        var currentCellId = String(matchedSheet.getRange(matchedRow, 11).getValue() || "").trim();
+        if (!currentCellId || currentCellId.indexOf("SYNC-") === 0) {
+          var upgradedId = (orderId && orderId.indexOf("SYNC-") !== 0)
+            ? orderId
+            : generateAppsScriptOrderId();
+          matchedSheet.getRange(matchedRow, 11).setValue(upgradedId);
+          matchedOrderId = upgradedId;
+        } else {
+          matchedOrderId = currentCellId;
+        }
+        updated = true;
+      }
+
+      return jsonResponse("success", "Updated delivered status for " + matchedOrderId, {
+        updated: updated,
+        isDelivered: isDelivered,
+        orderId: matchedOrderId
+      });
     }
 
     if (action === "update_order") {
@@ -506,7 +619,11 @@ if (!currentOrderId || currentOrderId.indexOf("SYNC-") === 0) {
 
 function getOrderLink(e) {
   var spreadsheetId = e.parameter.spreadsheetId;
-  var orderId = e.parameter.orderId;
+  var orderId = String(e.parameter.orderId || "").trim();
+  var oldOrderId = String(e.parameter.oldOrderId || "").trim();
+  var fallbackName = String(e.parameter.name || "").trim();
+  var fallbackPhone = String(e.parameter.phone || "").trim();
+  var fallbackDue = String(e.parameter.due || "").trim();
 
   try {
     var sheetCheck = validateAllowedSpreadsheet(spreadsheetId);
@@ -514,25 +631,69 @@ function getOrderLink(e) {
       return jsonResponse("error", sheetCheck.message, { code: 403 });
     }
 
-    if (!orderId) {
+    if (!orderId && !oldOrderId && !fallbackName) {
       return jsonResponse("error", "Missing orderId");
     }
+
+    var optionalContent = fallbackName ? {
+      name: fallbackName,
+      phone: fallbackPhone,
+      due: fallbackDue
+    } : null;
 
     var ss = SpreadsheetApp.openById(sheetCheck.spreadsheetId);
     var sheets = ss.getSheets();
 
     var foundLink = "";
+    var foundOrderId = orderId || oldOrderId;
+    var matchedSheet = null;
+    var matchedRow = null;
 
-    for (var i = 0; i < sheets.length; i++) {
-      var row = findRowByOrderId(sheets[i], orderId);
-
-      if (row) {
-        foundLink = String(sheets[i].getRange(row, 10).getValue() || "");
-        break;
+    if (orderId) {
+      for (var i = 0; i < sheets.length; i++) {
+        var row = findRowByOrderId(sheets[i], orderId, optionalContent);
+        if (row) {
+          matchedSheet = sheets[i];
+          matchedRow = row;
+          break;
+        }
       }
     }
 
-    return jsonResponse("success", "Order link fetched", { link: foundLink });
+    if (!matchedRow && oldOrderId && oldOrderId !== orderId) {
+      for (var j = 0; j < sheets.length; j++) {
+        var row2 = findRowByOrderId(sheets[j], oldOrderId, optionalContent);
+        if (row2) {
+          matchedSheet = sheets[j];
+          matchedRow = row2;
+          break;
+        }
+      }
+    }
+
+    if (!matchedRow && fallbackName) {
+      for (var k = 0; k < sheets.length; k++) {
+        var row3 = findRowByFallbackKey(sheets[k], fallbackName, fallbackPhone, fallbackDue, e.parameter.order || "");
+        if (row3) {
+          matchedSheet = sheets[k];
+          matchedRow = row3;
+          break;
+        }
+      }
+    }
+
+    if (matchedSheet && matchedRow) {
+      foundLink = String(matchedSheet.getRange(matchedRow, 10).getValue() || "");
+      var sheetOrderId = String(matchedSheet.getRange(matchedRow, 11).getValue() || "").trim();
+      if (sheetOrderId) {
+        foundOrderId = sheetOrderId;
+      }
+    }
+
+    return jsonResponse("success", "Order link fetched", {
+      link: foundLink,
+      orderId: foundOrderId
+    });
 
   } catch (error) {
     return jsonResponse("error", error.toString());
@@ -580,17 +741,27 @@ function findRowByOrderId(sheet, orderId, optionalContent) {
 
   var range = sheet.getRange(2, 1, lastRow - 1, 11);
   var values = range.getValues();
+  var targetId = String(orderId || "").trim();
+  var targetIdLower = targetId.toLowerCase();
 
   // 1. Try exact ID match in column K (index 10)
-  for (var i = 0; i < values.length; i++) {
-    if (String(values[i][10] || "").trim() === String(orderId).trim()) {
-      return i + 2;
+  if (targetId) {
+    for (var i = 0; i < values.length; i++) {
+      if (String(values[i][10] || "").trim() === targetId) {
+        return i + 2;
+      }
+    }
+    // 1b. Case-insensitive trimmed fallback
+    for (var i2 = 0; i2 < values.length; i2++) {
+      if (String(values[i2][10] || "").trim().toLowerCase() === targetIdLower) {
+        return i2 + 2;
+      }
     }
   }
 
   // 2. If ID starts with SYNC- and we didn't find it, try matching by content
   // SYNC-Name-Phone-Due
-  if (String(orderId).indexOf("SYNC-") === 0) {
+  if (targetId.indexOf("SYNC-") === 0) {
     for (var j = 0; j < values.length; j++) {
       var row = values[j];
       // Compare Name (col 2), Phone (col 3), Due (col 9, index 8)
@@ -599,23 +770,46 @@ function findRowByOrderId(sheet, orderId, optionalContent) {
         .replace(/\s+/g, "-")
         .replace(/[^a-zA-Z0-9-]/g, "");
       
-      if (generatedForThisRow === orderId) {
+      if (generatedForThisRow === targetId) {
         return j + 2;
       }
     }
   }
 
-  // 3. Last resort: if optionalContent is provided, try matching by that
+  // 3. Last resort: if optionalContent is provided, try matching with normalized name, phone digits, and due date
   if (optionalContent && optionalContent.name) {
-     for (var k = 0; k < values.length; k++) {
-       var r = values[k];
-       var rDueStr = formatDateValue(r[8]);
-       if (String(r[1]).trim() === String(optionalContent.name).trim() && 
-           String(r[2]).trim() === String(optionalContent.phone || "").trim() &&
-           rDueStr === String(optionalContent.due || "").trim()) {
-         return k + 2;
-       }
-     }
+    var normText = function(val) {
+      return String(val || "").trim().toLowerCase().replace(/[^a-zA-Z0-9]/g, "");
+    };
+    var normContact = function(val) {
+      var contact = String(val || "").trim();
+      if (/[@a-zA-Z]/.test(contact)) return contact.toLowerCase();
+      return contact.replace(/[^0-9]/g, "");
+    };
+    var normDueVal = function(val) {
+      if (Object.prototype.toString.call(val) === "[object Date]") {
+        return formatDateValue(val);
+      }
+      return String(val || "").trim().toLowerCase();
+    };
+
+    var optName = normText(optionalContent.name);
+    var optPhone = normContact(optionalContent.phone || "");
+    var optDue = normDueVal(optionalContent.due || "");
+
+    for (var k = 0; k < values.length; k++) {
+      var r = values[k];
+      var rName = normText(r[1]);
+      var rPhone = normContact(r[2]);
+      var rDue = normDueVal(r[8]);
+
+      var phoneMatches = !optPhone || !rPhone || rPhone === optPhone || (rPhone.length >= 7 && optPhone.length >= 7 && rPhone.slice(-7) === optPhone.slice(-7));
+      var dueMatches = !optDue || !rDue || rDue === optDue;
+
+      if (rName === optName && phoneMatches && dueMatches) {
+        return k + 2;
+      }
+    }
   }
 
   return null;
@@ -672,10 +866,12 @@ function findRowByFallbackKey(sheet, name, phone, due, orderType) {
     var rowOrder = norm(r[3]);
     var rowDue = normDue(r[8]);
 
+    var orderMatches = !targetOrder || rowOrder === targetOrder;
+
     if (rowName === targetName && 
         rowPhone === targetPhone && 
         rowDue === targetDue && 
-        rowOrder === targetOrder) {
+        orderMatches) {
       return i + 2;
     }
   }

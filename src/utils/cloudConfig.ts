@@ -217,10 +217,9 @@ export async function fetchSheetConfigsFromServer(): Promise<SyncedSheetConfigsP
   if (typeof window === 'undefined') return null;
   try {
     const token = await getFirebaseIdToken();
-    if (!token) return null;
     const response = await fetch(`${window.location.origin}/api/settings/sheets`, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
     if (!response.ok) return null;
     const data = await response.json();
@@ -239,10 +238,11 @@ export async function syncSheetConfigsToServer(
   if (typeof window === 'undefined') return false;
   try {
     const token = await getFirebaseIdToken();
-    if (!token) return false;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const response = await fetch(`${window.location.origin}/api/settings/sheets`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers,
       body: JSON.stringify({
         annualSheets,
         globalScriptUrl: (globalScriptUrl || '').trim(),

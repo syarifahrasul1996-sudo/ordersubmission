@@ -18,7 +18,7 @@ import {
   CrossDeviceNotificationState,
 } from './lib/fcm';
 import { useBackgroundSync } from './utils/backgroundSync';
-import { deduplicateHistoryList, smartFetchGoogleScript, normalizeUrgencyForSheet } from './utils';
+import { deduplicateHistoryList, smartFetchGoogleScript, normalizeUrgencyForSheet, isTemporaryOrderId, areDueDatesCompatible } from './utils';
 import { getOrderDueTimestamp } from './utils/orderWindow';
 import { postToGoogleScript, DEFAULT_SPREADSHEET_ID, mergeRemoteSheetConfigs, resolveSpreadsheetIdForYear } from './utils/cloudConfig';
 
@@ -359,17 +359,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     if (Array.isArray(data.reminders)) {
       const currentDeleted = deletedOrderIdsRef.current;
-      const filteredRemote = data.reminders.filter(
-        (r) => !r.isDeleted && !currentDeleted.includes(r.id) && (!r.orderId || !currentDeleted.includes(r.orderId))
-      );
+      const isBlacklistedReminder = (r: ServerOrderReminder) =>
+        currentDeleted.includes(r.id) ||
+        Boolean(r.orderId && currentDeleted.includes(r.orderId)) ||
+        Boolean(Array.isArray(r.previousIds) && r.previousIds.some((pid) => currentDeleted.includes(pid)));
+
+      const filteredRemote = data.reminders.filter((r) => !r.isDeleted && !isBlacklistedReminder(r));
       setRemoteReminders(filteredRemote);
 
       // Merge remote order state updates (delivery, delete, alert flags, links) into matching local history
       const now = Date.now();
       const byId = new Map<string, ServerOrderReminder>();
       for (const r of data.reminders) {
-        byId.set(r.id, r);
-        if (r.orderId) byId.set(r.orderId, r);
+        const rid = String(r.id ?? '').trim();
+        const roid = String(r.orderId ?? '').trim();
+        if (rid) byId.set(rid, r);
+        if (roid) byId.set(roid, r);
+      }
+      for (const r of data.reminders) {
+        if (Array.isArray(r.previousIds)) {
+          for (const pid of r.previousIds) {
+            const p = String(pid || '').trim();
+            if (p && !byId.has(p)) byId.set(p, r);
+          }
+        }
       }
 
       setHistory((prev) => {
@@ -377,21 +390,85 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const updated = [...prev];
         const existingKeys = new Set<string>();
         for (const item of prev) {
-          if (item.id) existingKeys.add(item.id);
-          if (item.state?.orderId) existingKeys.add(item.state.orderId);
+          const itemId = String(item.id ?? '').trim();
+          const stateOrderId = String(item.state?.orderId ?? '').trim();
+          const stateHistoryId = String(item.state?.historyId ?? '').trim();
+          if (itemId) existingKeys.add(itemId);
+          if (stateOrderId) existingKeys.add(stateOrderId);
+          if (stateHistoryId) existingKeys.add(stateHistoryId);
+          if (Array.isArray(item.state?.previousOrderIds)) {
+            item.state.previousOrderIds.forEach((p) => {
+              const s = String(p || '').trim();
+              if (s) existingKeys.add(s);
+            });
+          }
         }
 
         // 1. Update existing local items
         const mapped = updated.map((item) => {
           if (!item?.state) return item;
-          const remote = byId.get(item.id) || (item.state.orderId ? byId.get(item.state.orderId) : undefined);
+          const itemId = String(item.id ?? '').trim();
+          const stateOrderId = String(item.state.orderId ?? '').trim();
+          const prevIds = Array.isArray(item.state.previousOrderIds) ? item.state.previousOrderIds : [];
+          let remote =
+            (itemId ? byId.get(itemId) : undefined) ||
+            (stateOrderId ? byId.get(stateOrderId) : undefined);
+          if (!remote) {
+            for (const pid of prevIds) {
+              const candidate = byId.get(String(pid || '').trim());
+              if (candidate) {
+                remote = candidate;
+                break;
+              }
+            }
+          }
           if (!remote) return item;
 
+          // Guard against accidental cross-order collision when both have distinct permanent IDs and different due dates
+          const remoteCanonical = !isTemporaryOrderId(remote.orderId)
+            ? String(remote.orderId).trim()
+            : (!isTemporaryOrderId(remote.id) ? String(remote.id).trim() : '');
+          const localCanonical = !isTemporaryOrderId(stateOrderId)
+            ? stateOrderId
+            : (!isTemporaryOrderId(itemId) ? itemId : '');
+          if (
+            remoteCanonical &&
+            localCanonical &&
+            remoteCanonical !== localCanonical &&
+            (remote.customerDue || remote.dueTimestamp) &&
+            (item.state.customerDue || item.state.dueTimestamp) &&
+            !areDueDatesCompatible(item.state.customerDue, item.state.dueTimestamp, remote.customerDue, remote.dueTimestamp)
+          ) {
+            return item;
+          }
+
+          const localModified = Number(item.state.lastModifiedLocally) || Number(item.timestamp) || 0;
+          const remoteModified = Number(remote.updatedAtMs) || (remote.updatedAt ? Date.parse(remote.updatedAt) || 0 : 0);
           const recentlyEditedLocally = now - (item.state.lastModifiedLocally || 0) < 10000;
-          if (recentlyEditedLocally) return item;
+          if (recentlyEditedLocally && remoteModified <= localModified) return item;
+
+          const remoteIsNewer = remoteModified >= localModified || (!item.state.lastModifiedLocally && remoteModified > 0);
 
           let mod = false;
+          let nextItemId = itemId;
           const nextState = { ...item.state };
+
+          if (remoteCanonical && (itemId !== remoteCanonical || stateOrderId !== remoteCanonical)) {
+            if (isTemporaryOrderId(itemId) || stateOrderId === remoteCanonical || remoteIsNewer) {
+              const prevSet = new Set<string>(prevIds);
+              [itemId, stateOrderId, item.state.historyId].forEach((c) => {
+                const s = String(c || '').trim();
+                if (s && s !== remoteCanonical) prevSet.add(s);
+              });
+              nextItemId = remoteCanonical;
+              nextState.orderId = remoteCanonical;
+              nextState.historyId = remoteCanonical;
+              const nextPrev = Array.from(prevSet).slice(-20);
+              if (nextPrev.length > 0) nextState.previousOrderIds = nextPrev;
+              existingKeys.add(remoteCanonical);
+              mod = true;
+            }
+          }
 
           if (remote.hasNotified20Min && !nextState.hasNotified) {
             nextState.hasNotified = true;
@@ -406,15 +483,69 @@ export function AppProvider({ children }: { children: ReactNode }) {
             nextState.threeHourAlerted = true;
             mod = true;
           }
-          if (remote.isDelivered !== undefined && remote.isDelivered !== Boolean(nextState.isDelivered)) {
-            nextState.isDelivered = remote.isDelivered;
-            mod = true;
-          }
-          if (remote.isDeleted && !nextState.isDeleted) {
-            nextState.isDeleted = true;
-            mod = true;
-          }
-          if (remote.googleSheetLink && !nextState.googleSheetLink) {
+
+          if (remoteIsNewer) {
+            if (remote.isDelivered !== undefined && remote.isDelivered !== Boolean(nextState.isDelivered)) {
+              nextState.isDelivered = remote.isDelivered;
+              mod = true;
+            }
+            if (remote.isDeleted && !nextState.isDeleted) {
+              nextState.isDeleted = true;
+              mod = true;
+            }
+            if (remote.customerName && remote.customerName !== nextState.customerName) {
+              nextState.customerName = remote.customerName;
+              mod = true;
+            }
+            if (remote.customerPhone !== undefined && remote.customerPhone !== (nextState.customerPhone || '')) {
+              nextState.customerPhone = remote.customerPhone;
+              mod = true;
+            }
+            if (remote.customerDue !== undefined && remote.customerDue !== (nextState.customerDue || '')) {
+              nextState.customerDue = remote.customerDue;
+              mod = true;
+            }
+            if (remote.dueTimestamp !== undefined && remote.dueTimestamp !== (nextState.dueTimestamp || 0)) {
+              nextState.dueTimestamp = remote.dueTimestamp;
+              mod = true;
+            }
+            if (remote.customerOrder && remote.customerOrder !== nextState.customerOrder) {
+              nextState.customerOrder = remote.customerOrder;
+              mod = true;
+            }
+            if (remote.customerTemplate !== undefined && remote.customerTemplate !== (nextState.customerTemplate || '')) {
+              nextState.customerTemplate = remote.customerTemplate;
+              nextState.template = remote.customerTemplate;
+              mod = true;
+            }
+            if (remote.customerBahasa !== undefined && remote.customerBahasa !== (nextState.customerBahasa || '')) {
+              nextState.customerBahasa = remote.customerBahasa;
+              mod = true;
+            }
+            if (remote.customerAddOn !== undefined && remote.customerAddOn !== (nextState.customerAddOn || '')) {
+              nextState.customerAddOn = remote.customerAddOn;
+              mod = true;
+            }
+            if (remote.customerJenis !== undefined && remote.customerJenis !== (nextState.customerJenis || '')) {
+              nextState.customerJenis = remote.customerJenis;
+              mod = true;
+            }
+            if (typeof remote.price === 'number' && remote.price !== (nextState.price ?? 0)) {
+              nextState.price = remote.price;
+              nextState.itemPrice = remote.price;
+              nextState.harga = remote.price;
+              nextState.bayaran = remote.price;
+              mod = true;
+            }
+            if (remote.googleSheetLink !== undefined && remote.googleSheetLink !== (nextState.googleSheetLink || '')) {
+              nextState.googleSheetLink = remote.googleSheetLink;
+              nextState.orderLink = remote.googleSheetLink;
+              mod = true;
+            }
+            if (mod && remoteModified > 0) {
+              nextState.lastModifiedLocally = remoteModified;
+            }
+          } else if (remote.googleSheetLink && !nextState.googleSheetLink) {
             nextState.googleSheetLink = remote.googleSheetLink;
             nextState.orderLink = remote.googleSheetLink;
             mod = true;
@@ -422,24 +553,50 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
           if (mod) {
             changed = true;
-            return { ...item, state: nextState };
+            return { ...item, id: nextItemId, state: nextState };
           }
           return item;
         });
 
         // 2. Automatically add any remote reminders not yet present in local history
         for (const rem of filteredRemote) {
-          if (existingKeys.has(rem.id) || (rem.orderId && existingKeys.has(rem.orderId))) continue;
+          const remId = String(rem.id ?? '').trim();
+          const remOrderId = String(rem.orderId ?? '').trim();
+          const remPrevIds = Array.isArray(rem.previousIds) ? rem.previousIds.map((p) => String(p || '').trim()).filter(Boolean) : [];
+          if (
+            !remId ||
+            existingKeys.has(remId) ||
+            (remOrderId && existingKeys.has(remOrderId)) ||
+            remPrevIds.some((pid) => existingKeys.has(pid))
+          ) {
+            continue;
+          }
           if (rem.isDeleted) continue;
 
+          const canonicalRemId = !isTemporaryOrderId(remOrderId) ? remOrderId : remId;
+          const remUpdatedMs = Number(rem.updatedAtMs) || (rem.updatedAt ? Date.parse(rem.updatedAt) || 0 : 0);
+          const remPrice = typeof rem.price === 'number' ? rem.price : 0;
           const synthesized: OrderHistoryItem = {
-            id: rem.id,
+            id: canonicalRemId,
             timestamp: rem.createdAt ? Date.parse(rem.createdAt) || now : now,
             state: {
               ...INITIAL_STATE,
-              historyId: rem.id,
-              orderId: rem.orderId || rem.id,
+              historyId: canonicalRemId,
+              orderId: remOrderId || canonicalRemId,
+              ...(remPrevIds.length > 0 ? { previousOrderIds: remPrevIds.filter((p) => p !== canonicalRemId) } : {}),
               customerName: rem.customerName || 'Pelanggan',
+              customerPhone: rem.customerPhone || '',
+              customerDue: rem.customerDue || '',
+              customerOrder: rem.customerOrder || rem.mainType || 'Pesanan',
+              customerTemplate: rem.customerTemplate || '',
+              template: rem.customerTemplate || '',
+              customerBahasa: rem.customerBahasa || '',
+              customerAddOn: rem.customerAddOn || '',
+              customerJenis: rem.customerJenis || '',
+              price: remPrice,
+              itemPrice: remPrice,
+              harga: remPrice,
+              bayaran: remPrice,
               mainType: rem.mainType || 'Pesanan',
               subType: rem.subType || '',
               dueTimestamp: rem.dueTimestamp || 0,
@@ -451,18 +608,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
               hasDueAlerted: rem.hasDueAlerted,
               hasThreeHourChecked: rem.hasThreeHourAlerted,
               threeHourAlerted: rem.hasThreeHourAlerted,
+              lastModifiedLocally: remUpdatedMs || undefined,
               syncStatus: 'synced',
               syncLastSuccess: now,
             },
             messages: [],
           };
           mapped.unshift(synthesized);
-          existingKeys.add(rem.id);
-          if (rem.orderId) existingKeys.add(rem.orderId);
+          existingKeys.add(remId);
+          existingKeys.add(canonicalRemId);
+          if (remOrderId) existingKeys.add(remOrderId);
+          remPrevIds.forEach((p) => existingKeys.add(p));
           changed = true;
         }
 
-        return changed ? mapped : prev;
+        return changed ? deduplicateHistoryList(mapped) : prev;
       });
     }
 
@@ -631,7 +791,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const clickedOrderId = String(event.data.orderId);
         console.log('[AppContext] Service worker notification clicked for order:', clickedOrderId);
         const match = historyRef.current.find(
-          (h) => h.id === clickedOrderId || h.state?.orderId === clickedOrderId
+          (h) =>
+            h.id === clickedOrderId ||
+            h.state?.orderId === clickedOrderId ||
+            (Array.isArray(h.state?.previousOrderIds) && h.state.previousOrderIds.includes(clickedOrderId))
         );
         if (match) {
           loadOrder(match);
@@ -730,24 +893,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // 1. Check 3 hours before due time
             if (timeUntilDue > 0 && timeUntilDue <= THREE_HOURS && !hasThreeHourChecked) {
               const spreadsheetId = item.state?.spreadsheetId || '1kUAJYUVhr9bPYErtpnohpvuGGyhBSvJyEOIyzEFivJo';
-              const oId = item.state?.orderId;
+              const oId = String(item.state?.orderId || (!isTemporaryOrderId(item.id) ? item.id : '') || '').trim();
+              const altOId = String(
+                (item.id && item.id !== oId ? item.id : '') ||
+                (Array.isArray(item.state?.previousOrderIds) ? item.state.previousOrderIds[0] : '') ||
+                ''
+              ).trim();
 
               if (oId && spreadsheetId) {
                 const callbackName = 'jsonp_auto_sync_' + Math.round(100000 * Math.random()) + '_' + item.id;
                 const url = new URL(getActiveScriptUrl(spreadsheetId));
                 url.searchParams.append('action', 'get_link');
                 url.searchParams.append('orderId', oId);
+                if (altOId) url.searchParams.append('oldOrderId', altOId);
+                if (item.state?.customerName) url.searchParams.append('name', String(item.state.customerName));
+                if (item.state?.customerPhone) url.searchParams.append('phone', String(item.state.customerPhone));
+                if (item.state?.customerDue) url.searchParams.append('due', String(item.state.customerDue));
                 url.searchParams.append('spreadsheetId', spreadsheetId);
                 url.searchParams.append('callback', callbackName);
 
                 jsonpRequest(url, callbackName)
                   .then(async (data) => {
+                    const returnedId = String(data?.orderId || '').trim();
+                    const idUpgrade =
+                      returnedId && !isTemporaryOrderId(returnedId) && returnedId !== oId
+                        ? { orderId: returnedId, historyId: returnedId }
+                        : {};
                     if (data && data.status === 'success' && data.link) {
                       updateSpecificHistoryItem(item.id, {
                         googleSheetLink: data.link,
                         orderLink: data.link,
                         hasThreeHourChecked: true,
-                        threeHourAlerted: true
+                        threeHourAlerted: true,
+                        ...idUpgrade,
                       });
                     } else {
                       let displayed = false;
@@ -875,28 +1053,43 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Synchronize active order reminders to backend whenever any order status, due timestamp, or deletion changes
+  // Synchronize active order reminders & metadata to backend whenever any order status, fields, due timestamp, or deletion changes
   const reminderSyncPayload = history
-    .filter(item => item?.state)
+    .filter(item => item?.state && item.id)
     .map(item => ({
       id: item.id,
       orderId: item.state.orderId,
+      ...(Array.isArray(item.state.previousOrderIds) && item.state.previousOrderIds.length > 0
+        ? { previousIds: item.state.previousOrderIds }
+        : {}),
       customerName: item.state.customerName || 'Pelanggan',
+      customerPhone: item.state.customerPhone || item.state.phone || '',
+      customerDue: item.state.customerDue || '',
+      customerOrder: item.state.customerOrder || item.state.mainType || 'Pesanan',
+      customerTemplate: item.state.customerTemplate || item.state.template || '',
+      customerBahasa: item.state.customerBahasa || '',
+      customerAddOn: item.state.customerAddOn || '',
+      customerJenis: item.state.customerJenis || item.state.urgency || '',
+      price: Number(item.state.bayaran ?? item.state.harga ?? item.state.price ?? item.state.itemPrice ?? 0) || 0,
       mainType: item.state.mainType || 'Pesanan',
       subType: item.state.subType || '',
       dueTimestamp: getOrderDueTimestamp(item) || 0,
       isDelivered: Boolean(item.state.isDelivered),
-      isDeleted: Boolean(item.state.isDeleted || deletedOrderIds.includes(item.id)),
+      isDeleted: Boolean(
+        item.state.isDeleted ||
+        deletedOrderIds.includes(item.id) ||
+        (item.state.orderId && deletedOrderIds.includes(item.state.orderId))
+      ),
       hasNotified20Min: Boolean(item.state.hasNotified),
       hasDueAlerted: Boolean(item.state.hasDueAlerted),
       hasThreeHourAlerted: Boolean(item.state.hasThreeHourChecked || item.state.threeHourAlerted),
-      googleSheetLink: item.state.googleSheetLink || '',
+      googleSheetLink: item.state.googleSheetLink || item.state.orderLink || '',
       language: appLanguage,
-    }))
-    .filter(o => o.dueTimestamp > 0);
+      updatedAtMs: item.state.lastModifiedLocally || item.timestamp || 0,
+    }));
 
   const reminderSyncSignature = reminderSyncPayload
-    .map(o => `${o.id}:${o.dueTimestamp}:${o.isDelivered ? 1 : 0}:${o.isDeleted ? 1 : 0}:${o.hasNotified20Min ? 1 : 0}:${o.hasDueAlerted ? 1 : 0}`)
+    .map(o => `${o.id}:${o.orderId || ''}:${(o.previousIds || []).join(',')}:${o.dueTimestamp}:${o.isDelivered ? 1 : 0}:${o.isDeleted ? 1 : 0}:${o.hasNotified20Min ? 1 : 0}:${o.hasDueAlerted ? 1 : 0}:${o.updatedAtMs}:${o.customerName}:${o.customerPhone}:${o.googleSheetLink}`)
     .join('|');
 
   useEffect(() => {
@@ -906,7 +1099,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setHistory(prev => {
             let changed = false;
             const updated = prev.map(item => {
-              const serverState = res.reminderStates?.[item.id];
+              const serverState =
+                res.reminderStates?.[item.id] ||
+                (item.state?.orderId ? res.reminderStates?.[item.state.orderId] : undefined);
               if (serverState && item.state) {
                 let mod = false;
                 const nextState = { ...item.state };
@@ -1039,8 +1234,51 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        const result = await postToGoogleScript(item.webhookUrl, item.payload);
+        let result = await postToGoogleScript(item.webhookUrl, item.payload);
+        if (result?.status === 'success' && item.payload?.action === 'update_delivered' && result?.updated === false && item.payload?.oldOrderId) {
+          result = await postToGoogleScript(item.webhookUrl, {
+            ...item.payload,
+            orderId: item.payload.oldOrderId,
+            oldOrderId: item.payload.orderId,
+          });
+        }
         if (result?.status !== 'success') continue;
+        if (item.payload?.action === 'update_delivered' && result?.updated === false) continue;
+
+        const targetOrderId = String(item.id || item.payload?.rowData?.[10] || item.payload?.orderId || '').trim();
+        const returnedId = String(result?.orderId || '').trim();
+        if (targetOrderId && (item.payload?.action === 'update_order' || item.payload?.action === 'update_delivered')) {
+          const nextCanonicalId = returnedId && !isTemporaryOrderId(returnedId) ? returnedId : '';
+          setHistory(prev =>
+            deduplicateHistoryList(
+              prev.map(h => {
+                const hId = String(h.id || '').trim();
+                const hOrderId = String(h.state?.orderId || '').trim();
+                const hPrev = Array.isArray(h.state?.previousOrderIds) ? h.state.previousOrderIds : [];
+                if (hId === targetOrderId || hOrderId === targetOrderId || hPrev.includes(targetOrderId)) {
+                  const finalId = nextCanonicalId || (!isTemporaryOrderId(hOrderId) ? hOrderId : hId);
+                  const mergedPrev = Array.from(
+                    new Set([...hPrev, hId, hOrderId, targetOrderId].map(v => String(v || '').trim()).filter(v => v && v !== finalId))
+                  ).slice(-20);
+                  return {
+                    ...h,
+                    id: finalId,
+                    state: {
+                      ...h.state,
+                      orderId: finalId,
+                      historyId: finalId,
+                      ...(mergedPrev.length > 0 ? { previousOrderIds: mergedPrev } : {}),
+                      syncStatus: 'synced' as const,
+                      syncLastSuccess: Date.now(),
+                      syncFailCount: 0,
+                    },
+                  };
+                }
+                return h;
+              })
+            )
+          );
+        }
 
         const currentQueue = JSON.parse(localStorage.getItem('db_offline_sync_queue') || '[]');
         const remainingQueue = currentQueue.filter((queued: any) =>
@@ -1110,21 +1348,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
       currentTimestamp = Date.now();
     }
     
-    const finalState = { ...state, historyId: currentId, timestamp: currentTimestamp };
+    const modifiedAt = Date.now();
+    const finalState = {
+      ...state,
+      historyId: currentId,
+      timestamp: currentTimestamp,
+      lastModifiedLocally: modifiedAt,
+    };
     
     const newItem: OrderHistoryItem = {
       id: currentId,
       timestamp: currentTimestamp!,
-      state: { ...finalState, syncStatus: 'saved_locally' },
+      state: { ...finalState, syncStatus: 'saved_locally', lastModifiedLocally: modifiedAt },
       messages: [...messages]
     };
     
     setHistory(prev => {
       const exists = prev.find(item => item.id === currentId);
       if (exists) {
-        return prev.map(item => item.id === currentId ? newItem : item);
+        return deduplicateHistoryList(prev.map(item => item.id === currentId ? newItem : item));
       }
-      return [newItem, ...prev];
+      return deduplicateHistoryList([newItem, ...prev]);
     });
     
     setState(finalState);
@@ -1173,31 +1417,68 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   };
 
+  const matchesTargetId = (item: OrderHistoryItem, targetId: string): boolean => {
+    const t = String(targetId || '').trim();
+    if (!t) return false;
+    return (
+      item.id === t ||
+      item.state?.orderId === t ||
+      item.state?.historyId === t ||
+      (Array.isArray(item.state?.previousOrderIds) && item.state.previousOrderIds.includes(t))
+    );
+  };
+
   const updateSpecificHistoryItem = (id: string, updates: Partial<AppState>) => {
-    setHistory(prev => prev.map(item => {
-      if (item.id === id) {
-        const updatedItem = { ...item, state: { ...item.state, ...updates, lastModifiedLocally: Date.now() } };
-        return updatedItem;
-      }
-      return item;
-    }));
+    const target = String(id || '').trim();
+    if (!target) return;
+    setHistory(prev => {
+      const hasExact = prev.some(item => item.id === target);
+      return prev.map(item => {
+        const matched = hasExact ? item.id === target : matchesTargetId(item, target);
+        if (matched) {
+          const nextId =
+            updates.orderId && !isTemporaryOrderId(updates.orderId)
+              ? String(updates.orderId).trim()
+              : item.id;
+          const prevSet = new Set<string>(Array.isArray(item.state?.previousOrderIds) ? item.state.previousOrderIds : []);
+          if (item.id && item.id !== nextId) prevSet.add(item.id);
+          if (item.state?.orderId && item.state.orderId !== nextId) prevSet.add(item.state.orderId);
+          const nextPrevIds = Array.from(prevSet).filter(Boolean).slice(-20);
+          return {
+            ...item,
+            id: nextId,
+            state: {
+              ...item.state,
+              ...updates,
+              ...(nextId !== item.id ? { historyId: nextId } : {}),
+              ...(nextPrevIds.length > 0 ? { previousOrderIds: nextPrevIds } : {}),
+              lastModifiedLocally: Date.now()
+            }
+          };
+        }
+        return item;
+      });
+    });
   };
 
   const deleteOrderFromHistory = (id: string) => {
-    const itemToDelete = history.find(h => h.id === id);
+    const target = String(id || '').trim();
+    const itemToDelete = history.find(h => h.id === target) || history.find(h => matchesTargetId(h, target));
     if (itemToDelete) {
       setDeletedOrderIds(prev => {
-        const idsToBlacklist = [itemToDelete.id];
-        if (itemToDelete.state?.orderId) {
-          idsToBlacklist.push(itemToDelete.state.orderId);
-        }
+        const idsToBlacklist = [
+          itemToDelete.id,
+          itemToDelete.state?.orderId,
+          itemToDelete.state?.historyId,
+          ...(Array.isArray(itemToDelete.state?.previousOrderIds) ? itemToDelete.state.previousOrderIds : []),
+        ].map(v => String(v || '').trim()).filter(Boolean);
         const next = [...prev, ...idsToBlacklist];
-        return [...new Set(next)].slice(-100);
+        return [...new Set(next)].slice(-200);
       });
       
       // Mark as deleted in state to persist the status
       setHistory(prev => prev.map(item => 
-        item.id === id 
+        (item.id === itemToDelete.id || matchesTargetId(item, target))
           ? { ...item, state: { ...item.state, isDeleted: true, lastModifiedLocally: Date.now() } } 
           : item
       ));
@@ -1205,18 +1486,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   };
 
   const restoreOrderFromHistory = (id: string) => {
-    const itemToRestore = history.find(h => h.id === id);
+    const target = String(id || '').trim();
+    const itemToRestore = history.find(h => h.id === target) || history.find(h => matchesTargetId(h, target));
     if (itemToRestore) {
       setDeletedOrderIds(prev => {
-        const blacklisted = [itemToRestore.id];
-        if (itemToRestore.state?.orderId) {
-          blacklisted.push(itemToRestore.state.orderId);
-        }
+        const blacklisted = [
+          itemToRestore.id,
+          itemToRestore.state?.orderId,
+          itemToRestore.state?.historyId,
+          ...(Array.isArray(itemToRestore.state?.previousOrderIds) ? itemToRestore.state.previousOrderIds : []),
+        ].map(v => String(v || '').trim()).filter(Boolean);
         return prev.filter(x => !blacklisted.includes(x));
       });
 
       setHistory(prev => prev.map(item => 
-        item.id === id 
+        (item.id === itemToRestore.id || matchesTargetId(item, target))
           ? { ...item, state: { ...item.state, isDeleted: false, syncStatus: 'failed', lastModifiedLocally: Date.now() } } 
           : item
       ));
@@ -1237,11 +1521,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
           customerDue,
           googleSheetLink,
           orderLink,
-          customerInfo,
           isDelivered
         } = itemToRestore.state;
+        const effectiveOrderId = String(orderId || itemToRestore.id || '').trim();
+        const oldOrderId = String(
+          (itemToRestore.id !== effectiveOrderId ? itemToRestore.id : '') ||
+          (Array.isArray(itemToRestore.state?.previousOrderIds) ? itemToRestore.state.previousOrderIds[0] : '') ||
+          ''
+        ).trim();
 
-        if (scriptUrl && spreadsheetId && orderId) {
+        if (scriptUrl && spreadsheetId && effectiveOrderId) {
           const priceVal = itemToRestore.state.bayaran || itemToRestore.state.harga || itemToRestore.state.price || itemToRestore.state.itemPrice || '';
           const orderRow = [
             isDelivered || false,
@@ -1254,22 +1543,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
             normalizeUrgencyForSheet(customerJenis),
             customerDue || '',
             orderLink || googleSheetLink || '',
-            orderId,
+            effectiveOrderId,
             priceVal ? String(priceVal) : ''
           ];
           addToOfflineQueue({
             action: 'update_order',
             spreadsheetId: spreadsheetId,
-            orderId: orderId,
+            orderId: effectiveOrderId,
+            ...(oldOrderId ? { oldOrderId } : {}),
             rowData: orderRow
-          }, scriptUrl, orderId);
+          }, scriptUrl, effectiveOrderId);
         }
       }
     }
   };
 
   const permanentlyDeleteOrderFromHistory = (id: string) => {
-    setHistory(prev => prev.filter(item => item.id !== id));
+    const target = String(id || '').trim();
+    setHistory(prev => {
+      const hasExact = prev.some(item => item.id === target);
+      return prev.filter(item => !(hasExact ? item.id === target : matchesTargetId(item, target)));
+    });
   };
 
   const saveAsDraft = () => {
@@ -1334,7 +1628,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const loadOrder = (item: OrderHistoryItem) => {
     // If it's a remote item not in history, add it to history now so it's persisted locally
     setHistory(prev => {
-      const exists = prev.some(h => h.id === item.id || (h.state?.orderId && h.state.orderId === item.id));
+      const exists = prev.some(
+        h =>
+          h.id === item.id ||
+          (h.state?.orderId && h.state.orderId === item.id) ||
+          (Array.isArray(h.state?.previousOrderIds) && h.state.previousOrderIds.includes(item.id))
+      );
       if (exists) return prev;
       return [item, ...prev];
     });

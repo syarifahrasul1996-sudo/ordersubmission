@@ -49,6 +49,7 @@ export interface AppState {
   dashboardFilterYear?: string;
   lastModifiedLocally?: number;
   isDeleted?: boolean;
+  previousOrderIds?: string[];
 }
 
 export type ViewType = 'home' | 'resume-type' | 'resume-form-fields' | 'general-form' | 'confirmation' | 'output' | 'history' | 'customer-info' | 'dashboard' | 'contacts-sync' | 'others';

@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { RefreshCcw, Save, Check, ExternalLink, LogOut, AlertCircle, ChevronDown } from 'lucide-react';
+import { RefreshCcw, Save, Check, ExternalLink, LogOut, AlertCircle, ChevronDown, History } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useAppContext } from '../AppContext';
-import { calculateDeadline, formatPhoneUniversal, parseDateStringToTimestamp, normalizeUrgencyForSheet } from '../utils';
+import { calculateDeadline, formatPhoneUniversal, parseDateStringToTimestamp, normalizeUrgencyForSheet, deduplicateHistoryList, isTemporaryOrderId, normalizeNameStr, normalizePhoneDigits } from '../utils';
 import { getActiveScriptUrl, resolveSpreadsheetIdForYear, isValidAppsScriptUrl, postToGoogleScript } from '../utils/cloudConfig';
 import { Toast } from '../components/Toast';
 import { SetupHelper } from '../components/SetupHelper';
@@ -20,12 +20,6 @@ export function CustomerInfoView() {
   const isActive = viewStack[viewStack.length - 1] === 'customer-info';
 
   const computeInitialValues = useCallback(() => {
-    // Check if state.historyId points to an order already saved in history and we are not in edit mode
-    const isCompletedHistoryOrder = Boolean(
-      state.historyId && 
-      !state.isEditMode && 
-      history?.some(h => h.id === state.historyId && (h.state?.customerName || h.state?.syncStatus === 'synced'))
-    );
 
     let initOrder = '';
     if (state.mainType === 'Resume') {
@@ -127,11 +121,6 @@ export function CustomerInfoView() {
       }
     }
 
-    let initOrderId = state.orderId;
-    if (!initOrderId || isCompletedHistoryOrder) {
-      initOrderId = generateOrderId();
-    }
-
     let initDue = '';
     if (state.isDueInvalid) {
       const originalDue = (state.customerDue || '').toString().trim();
@@ -152,6 +141,12 @@ export function CustomerInfoView() {
       initDue = state.customerDue ? String(state.customerDue) : `${formattedDate} at ${formattedTime}`;
     }
 
+    const preservedPermanentId =
+      !isTemporaryOrderId(state.orderId)
+        ? String(state.orderId).trim()
+        : (!isTemporaryOrderId(state.historyId) ? String(state.historyId).trim() : '');
+    const initOrderIdResolved = preservedPermanentId || generateOrderId();
+
     const isBrandNewOrder = !state.historyId && !state.isEditMode;
 
     return { 
@@ -170,10 +165,10 @@ export function CustomerInfoView() {
       initAddOnDropdown,
       initInfo: isBrandNewOrder ? '' : (state.customerInfo || ''),
       initLink: isBrandNewOrder ? '' : (state.googleSheetLink || state.orderLink || ''),
-      initOrderId: state.orderId || generateOrderId(),
+      initOrderId: initOrderIdResolved,
       initPrice: isBrandNewOrder || state.price === undefined ? '' : String(state.price),
     };
-  }, [state, history, appLanguage]);
+  }, [state, appLanguage]);
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -200,6 +195,25 @@ export function CustomerInfoView() {
   const [toastMsg, setToastMsg] = useState('');
   const [showToast, setShowToast] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
+  const [showRepeatHistory, setShowRepeatHistory] = useState(false);
+
+  const matchingPastOrders = React.useMemo(() => {
+    if (!history || !Array.isArray(history)) return [];
+    const cleanPhone = normalizePhoneDigits(phone);
+    const cleanName = normalizeNameStr(name);
+    if (!cleanPhone && !cleanName) return [];
+
+    return history.filter(item => {
+      if (state.historyId && item.id === state.historyId) return false;
+      const hPhone = normalizePhoneDigits(item.state?.customerPhone || item.state?.phone);
+      const hName = normalizeNameStr(item.state?.customerName || item.state?.name);
+
+      const phoneMatch = cleanPhone && hPhone && (hPhone === cleanPhone || (hPhone.length >= 7 && cleanPhone.length >= 7 && (hPhone.includes(cleanPhone) || cleanPhone.includes(hPhone))));
+      const nameMatch = cleanName && hName && hName === cleanName;
+
+      return phoneMatch || nameMatch;
+    });
+  }, [history, phone, name, state.historyId]);
   
   // Form session recovery state
   const [showResumeBanner, setShowResumeBanner] = useState(false);
@@ -416,8 +430,20 @@ export function CustomerInfoView() {
 
   const handleSaveInfo = async () => {
     setHasSubmittedAttempt(true);
-    if (!name.trim() || !phone.trim()) {
-      setErrorMsg(appLanguage === 'ms' ? 'Sila isi ruangan Nama Pelanggan dan No. Telefon.' : 'Please fill Customer Name and Phone Number fields.');
+    const trimmedPrice = String(price || '').trim();
+    const numericPrice = Number(trimmedPrice);
+    const isPriceMissing = !trimmedPrice || Number.isNaN(numericPrice) || numericPrice < 0;
+
+    if (!name.trim() || !phone.trim() || isPriceMissing) {
+      if (name.trim() && phone.trim() && isPriceMissing) {
+        setErrorMsg(appLanguage === 'ms' ? 'Sila isi ruangan Harga (RM).' : 'Please fill the Price (RM) field.');
+      } else {
+        setErrorMsg(
+          appLanguage === 'ms'
+            ? 'Sila isi ruangan Nama Pelanggan, No. Telefon dan Harga (RM).'
+            : 'Please fill Customer Name, Phone Number and Price (RM) fields.'
+        );
+      }
       return;
     }
     
@@ -455,19 +481,41 @@ if (/(No\.?\s*Telefon(?:\s*\/\s*Username)?|Phone(?:\s*Number)?(?:\s*\/\s*Usernam
 
 setInfo(updatedInfo);
 
-const oldIdToSend = orderId;
-let finalOrderId = orderId;
+const candidateOldIds = [
+  orderId,
+  state.orderId,
+  state.historyId && !String(state.historyId).startsWith('draft_') ? state.historyId : '',
+].map(v => String(v || '').trim()).filter(Boolean);
+
+const oldIdToSend = String(orderId || state.orderId || '').trim();
+let finalOrderId = String(orderId || '').trim();
 
 // Check if we need to upgrade a temporary ID or empty ID to a permanent one
-if (!finalOrderId || finalOrderId.trim() === "" || finalOrderId.indexOf("SYNC-") === 0) {
+if (!finalOrderId || isTemporaryOrderId(finalOrderId)) {
   finalOrderId = generateOrderId();
   setOrderId(finalOrderId);
-  console.log("Pre-upgraded ID client-side:", oldIdToSend, "->", finalOrderId);
+  console.log("Pre-upgraded ID client-side:", oldIdToSend || candidateOldIds[0] || '', "->", finalOrderId);
+}
 
-  // 1. Rename existing history item in local memory (so updateOrderHistoryState updates it instead of duplicating)
+const replacedIdsSet = new Set<string>(
+  Array.isArray(state.previousOrderIds) ? state.previousOrderIds : []
+);
+candidateOldIds.forEach(cid => {
+  if (cid !== finalOrderId) replacedIdsSet.add(cid);
+});
+const previousOrderIds = Array.from(replacedIdsSet).slice(-20);
+
+if (candidateOldIds.some(cid => cid !== finalOrderId)) {
+  // Rename existing history item in local memory (so updateOrderHistoryState updates it instead of duplicating)
   setHistory(prev => {
     return prev.map(item => {
-      if (item.id === state.historyId || item.id === oldIdToSend || (item.state && item.state.orderId === oldIdToSend)) {
+      const itemIdStr = String(item.id || '').trim();
+      const itemOrderIdStr = String(item.state?.orderId || '').trim();
+      if (
+        (state.historyId && itemIdStr === String(state.historyId).trim()) ||
+        candidateOldIds.includes(itemIdStr) ||
+        candidateOldIds.includes(itemOrderIdStr)
+      ) {
         return {
           ...item,
           id: finalOrderId,
@@ -475,6 +523,7 @@ if (!finalOrderId || finalOrderId.trim() === "" || finalOrderId.indexOf("SYNC-")
             ...item.state,
             orderId: finalOrderId,
             historyId: finalOrderId,
+            ...(previousOrderIds.length > 0 ? { previousOrderIds } : {}),
           }
         };
       }
@@ -505,6 +554,7 @@ if (!finalOrderId || finalOrderId.trim() === "" || finalOrderId.indexOf("SYNC-")
       hasNotified: false,
       orderId: finalOrderId,
       historyId: finalOrderId,
+      ...(previousOrderIds.length > 0 ? { previousOrderIds } : {}),
       price: price ? parseFloat(price) : undefined,
       spreadsheetId: resolvedSpreadsheetId,
       scriptUrl: resolvedWebhookUrl,
@@ -600,11 +650,27 @@ if (!finalOrderId || finalOrderId.trim() === "" || finalOrderId.indexOf("SYNC-")
       )
         .then((resp) => {
           if (resp && resp.status === 'success') {
-            const returnedId = resp.orderId || finalOrderId;
+            const returnedId = String(resp.orderId || finalOrderId).trim();
             if (returnedId && returnedId !== finalOrderId) {
               setHistory(prev => {
-                return prev.map(item => {
-                  if (item.id === finalOrderId || (item.state && item.state.orderId === finalOrderId)) {
+                return deduplicateHistoryList(prev.map(item => {
+                  const itemIdStr = String(item.id || '').trim();
+                  const itemOrderIdStr = String(item.state?.orderId || '').trim();
+                  if (
+                    itemIdStr === finalOrderId ||
+                    itemOrderIdStr === finalOrderId ||
+                    candidateOldIds.includes(itemIdStr) ||
+                    candidateOldIds.includes(itemOrderIdStr)
+                  ) {
+                    const mergedPrev = Array.from(
+                      new Set([
+                        ...(Array.isArray(item.state?.previousOrderIds) ? item.state.previousOrderIds : []),
+                        ...previousOrderIds,
+                        finalOrderId,
+                        itemIdStr,
+                        itemOrderIdStr,
+                      ].map(v => String(v || '').trim()).filter(v => v && v !== returnedId))
+                    ).slice(-20);
                     return {
                       ...item,
                       id: returnedId,
@@ -612,6 +678,7 @@ if (!finalOrderId || finalOrderId.trim() === "" || finalOrderId.indexOf("SYNC-")
                         ...item.state,
                         orderId: returnedId,
                         historyId: returnedId,
+                        ...(mergedPrev.length > 0 ? { previousOrderIds: mergedPrev } : {}),
                         syncStatus: 'synced',
                         syncLastSuccess: Date.now(),
                         lastModifiedLocally: Date.now()
@@ -619,7 +686,7 @@ if (!finalOrderId || finalOrderId.trim() === "" || finalOrderId.indexOf("SYNC-")
                     };
                   }
                   return item;
-                });
+                }));
               });
             } else {
               updateSpecificHistoryItem(finalOrderId, {
@@ -933,6 +1000,68 @@ if (!finalOrderId || finalOrderId.trim() === "" || finalOrderId.indexOf("SYNC-")
           />
         </div>
 
+        {matchingPastOrders.length > 0 && (
+          <div className="bg-primary/5 dark:bg-primary/10 border border-primary/20 rounded-2xl p-3.5 space-y-2 animate-fade-in">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0">
+                  <History className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-black text-text tracking-tight">
+                    {appLanguage === 'ms' ? 'Pelanggan Berulang Dikesan!' : 'Repeat Customer Detected!'}
+                  </p>
+                  <p className="text-[11px] font-bold text-subtext">
+                    {appLanguage === 'ms' 
+                      ? `${matchingPastOrders.length} pesanan terdahulu dijumpai.` 
+                      : `${matchingPastOrders.length} past order(s) found.`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRepeatHistory(!showRepeatHistory)}
+                className="px-3 py-1 rounded-xl bg-primary text-white font-black text-xs shadow-sm active:scale-95 transition-all"
+              >
+                {showRepeatHistory ? (appLanguage === 'ms' ? 'Tutup' : 'Hide') : (appLanguage === 'ms' ? 'Lihat Sejarah' : 'View History')}
+              </button>
+            </div>
+
+            {showRepeatHistory && (
+              <div className="pt-2 space-y-2 border-t border-primary/10 max-h-56 overflow-y-auto">
+                {matchingPastOrders.map((pastItem, idx) => {
+                  const pState = pastItem.state || {};
+                  const pDate = pState.customerDue || (pastItem.timestamp ? new Date(pastItem.timestamp).toLocaleDateString() : '-');
+                  const pPrice = pState.price !== undefined ? `RM${Number(pState.price).toFixed(2)}` : '';
+                  const pOrder = pState.customerOrder || pState.mainType || 'Resume';
+                  const pDelivered = pState.isDelivered;
+                  return (
+                    <div key={idx} className="bg-surface p-2.5 rounded-xl border border-gray-100 dark:border-zinc-800 flex items-center justify-between text-xs">
+                      <div className="space-y-0.5 pr-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-black text-text">{pOrder}</span>
+                          {pPrice && <span className="font-bold text-emerald-600 dark:text-emerald-400">{pPrice}</span>}
+                        </div>
+                        <p className="text-[10px] text-subtext font-medium">
+                          {appLanguage === 'ms' ? 'Due:' : 'Due:'} {pDate} • {pState.template || '-'}
+                        </p>
+                      </div>
+                      <span className={cn(
+                        "px-2 py-0.5 rounded-lg text-[10px] font-black shrink-0",
+                        pDelivered 
+                          ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300"
+                          : "bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300"
+                      )}>
+                        {pDelivered ? (appLanguage === 'ms' ? 'Selesai' : 'Delivered') : (appLanguage === 'ms' ? 'Belum' : 'Pending')}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="space-y-1">
           <label className="text-xs font-black text-gray-400 ml-1 uppercase tracking-widest">Order</label>
           <div className="relative">
@@ -951,6 +1080,44 @@ if (!finalOrderId || finalOrderId.trim() === "" || finalOrderId.indexOf("SYNC-")
             <div className="absolute top-0 right-4 h-full flex items-center pointer-events-none">
               <svg className="w-4 h-4 text-subtext" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
             </div>
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-xs font-black text-gray-400 ml-1 uppercase tracking-widest">
+            {appLanguage === 'ms' ? 'Harga (RM)' : 'Price (RM)'} <span className="text-rose-500">*</span>
+          </label>
+          <input 
+            type="number"
+            step="0.01"
+            min="0"
+            required
+            value={price}
+            onChange={(e) => setPrice(e.target.value)}
+            placeholder={appLanguage === 'ms' ? 'Contoh: 30.00' : 'Example: 30.00'}
+            className={cn(
+              "w-full h-[46px] bg-surface rounded-xl px-4 font-bold text-text border outline-none transition-all placeholder:text-gray-300 text-sm",
+              hasSubmittedAttempt && (!String(price || '').trim() || Number.isNaN(Number(price)) || Number(price) < 0)
+                ? "border-rose-500 bg-rose-50/50 dark:bg-rose-950/20 ring-2 ring-rose-500/20"
+                : "border-gray-100/50 focus:border-primary/50 focus:ring-2 ring-primary/10"
+            )}
+          />
+          <div className="grid grid-cols-6 gap-1 pt-1.5">
+            {[5, 10, 15, 20, 25, 30].map((val) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setPrice(String(val))}
+                className={cn(
+                  "py-1.5 px-1 rounded-lg text-xs font-black border transition-all active:scale-95",
+                  Number(price) === val
+                    ? "bg-primary text-white border-primary shadow-sm"
+                    : "bg-surface text-subtext border-gray-100/80 hover:border-primary/40 hover:text-text"
+                )}
+              >
+                RM{val}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -1111,18 +1278,6 @@ if (!finalOrderId || finalOrderId.trim() === "" || finalOrderId.indexOf("SYNC-")
               </div>
             )}
           </div>
-        </div>
-
-        <div className="space-y-1">
-          <label className="text-xs font-black text-gray-400 ml-1 uppercase tracking-widest">{appLanguage === 'ms' ? 'Harga (RM)' : 'Price (RM)'}</label>
-          <input 
-            type="number"
-            step="0.01"
-            value={price}
-            onChange={(e) => setPrice(e.target.value)}
-            placeholder={appLanguage === 'ms' ? 'Contoh: 50.00' : 'Example: 50.00'}
-            className="w-full h-[46px] bg-surface rounded-xl px-4 font-bold text-text border border-gray-100/50 outline-none focus:border-primary/50 focus:ring-2 ring-primary/10 transition-all text-sm placeholder:text-gray-300"
-          />
         </div>
 
         <div className="space-y-1">

@@ -205,12 +205,12 @@ export function OthersView() {
             </div>
             {configuredAnnualSheets.length > 0 && (
               <div className="pt-2 border-t border-gray-200/50 dark:border-zinc-800/70 flex flex-wrap gap-1.5">
-                {configuredAnnualSheets.map((s) => {
+                {configuredAnnualSheets.map((s, idx) => {
                   const href = getSpreadsheetUrl(s.spreadsheetId);
                   if (!href) return null;
                   return (
                     <a
-                      key={s.year}
+                      key={`${String(s.year || 'sheet')}-${idx}`}
                       href={href}
                       target="_blank"
                       rel="noopener noreferrer"

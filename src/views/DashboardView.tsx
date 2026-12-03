@@ -168,13 +168,17 @@ export function DashboardView() {
 
     setIsLoading(true);
     setError(null);
+    let lastErrorDetail = '';
     const results = await Promise.all(refresh.map(async ([key, source]) => {
       let request = inFlight.current.get(key);
       if (!request) {
         request = (async () => {
           try {
             const data = await smartFetchGoogleScript(new URL(key));
-            if (data?.status !== 'success' || !Array.isArray(data.orders)) return false;
+            if (data?.status !== 'success' || !Array.isArray(data.orders)) {
+              if (data?.message) lastErrorDetail = String(data.message);
+              return false;
+            }
             sheetCache.current.set(key, {
               orders: data.orders.map((order: any) => ({
                 ...order,
@@ -184,7 +188,8 @@ export function DashboardView() {
               fetchedAt: Date.now(),
             });
             return true;
-          } catch {
+          } catch (err: any) {
+            if (err?.message) lastErrorDetail = String(err.message);
             return false;
           } finally {
             inFlight.current.delete(key);
@@ -201,9 +206,20 @@ export function DashboardView() {
     if (results.every(Boolean)) setLastUpdated(Date.now());
     else {
       const failedYears = [...new Set(refresh.filter((_, index) => !results[index]).map(([, source]) => source.year))].join(', ');
-      setError(appLanguage === 'ms'
-        ? `Data Google Sheet gagal dimuat semula untuk tahun ${failedYears}. Jumlah mungkin tidak lengkap.`
-        : `Google Sheet data could not be refreshed for ${failedYears}. Totals may be incomplete.`);
+      const isAuthErr = /unauthorized|invalid or missing credentials|401/i.test(lastErrorDetail);
+      setError(
+        isAuthErr
+          ? (appLanguage === 'ms'
+              ? `Pengesahan Apps Script gagal (${failedYears}): Masukkan APPS_SCRIPT_SECRET di Sejarah > Tetapan Database.`
+              : `Apps Script authentication failed (${failedYears}): Enter APPS_SCRIPT_SECRET in History > Database Settings.`)
+          : lastErrorDetail
+            ? (appLanguage === 'ms'
+                ? `Data Google Sheet gagal dimuat semula untuk tahun ${failedYears}: ${lastErrorDetail}`
+                : `Google Sheet data could not be refreshed for ${failedYears}: ${lastErrorDetail}`)
+            : (appLanguage === 'ms'
+                ? `Data Google Sheet gagal dimuat semula untuk tahun ${failedYears}. Jumlah mungkin tidak lengkap.`
+                : `Google Sheet data could not be refreshed for ${failedYears}. Totals may be incomplete.`)
+      );
     }
     setIsLoading(false);
   }, [annualSheets, appLanguage, globalScriptUrl]);
@@ -731,7 +747,7 @@ export function DashboardView() {
                 <p className="p-3 text-sm text-subtext">{appLanguage === 'ms' ? 'Tiada order untuk tempoh ini.' : 'No orders in this period.'}</p>
               )}
               {selectedOrders.map((order, idx) => (
-                <button type="button" key={order.orderId || idx} onClick={() => handleOrderClick(order)} className="w-full text-left py-3 px-2 hover:bg-primary/5 rounded-lg transition-colors">
+                <button type="button" key={`${String(order.orderId ?? 'order').trim() || 'order'}-${idx}`} onClick={() => handleOrderClick(order)} className="w-full text-left py-3 px-2 hover:bg-primary/5 rounded-lg transition-colors">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-bold text-text truncate">{order.name || (appLanguage === 'ms' ? 'Tanpa nama' : 'Unnamed order')}</span>
                     <span className="text-[10px] font-bold text-primary bg-primary/10 px-2 py-1 rounded-full shrink-0">{order.jenis || order.urgency || '—'}</span>
@@ -966,7 +982,7 @@ export function DashboardView() {
                   </div>
                   <div className="flex flex-col justify-center space-y-2 ml-4">
                     {stats.customerTypes.map((entry, index) => (
-                      <div key={entry.name} className="flex items-center text-xs">
+                      <div key={`${String(entry.name || 'type')}-${index}`} className="flex items-center text-xs">
                         <div className="w-3 h-3 rounded-full mr-2" style={{ backgroundColor: COLORS[index % COLORS.length] }}></div>
                         <span className="text-gray-500 mr-2">{entry.name}</span>
                         <span className="font-bold text-text">{entry.value}</span>
@@ -1003,7 +1019,7 @@ export function DashboardView() {
                 </div>
                 <div className="flex flex-wrap justify-center gap-3 mt-2">
                   {stats.typesChart.map((entry, index) => (
-                    <div key={entry.name} className="flex items-center text-[10px]">
+                    <div key={`${String(entry.name || 'category')}-${index}`} className="flex items-center text-[10px]">
                       <div className="w-2 h-2 rounded-full mr-1" style={{ backgroundColor: COLORS[(index + 2) % COLORS.length] }}></div>
                       <span className="text-gray-500 mr-1 truncate max-w-[80px]">{entry.name}</span>
                       <span className="font-bold text-text">{entry.value}</span>

@@ -599,12 +599,12 @@ export function ContactsSyncView() {
             </div>
           ) : (
             <div className="divide-y divide-gray-100 dark:divide-gray-800 max-h-[460px] overflow-y-auto">
-              {filteredContacts.map((contact) => {
+              {filteredContacts.map((contact, idx) => {
                 const isSelected = selectedPhones.has(contact.phone);
                 
                 return (
                   <div 
-                    key={contact.phone}
+                    key={`${String(contact.phone || 'contact')}-${idx}`}
                     className={cn(
                       "p-3.5 flex items-center justify-between gap-3 transition-colors",
                       isSelected ? "bg-primary/5" : "hover:bg-surface/40"

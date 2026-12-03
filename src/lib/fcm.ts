@@ -50,7 +50,16 @@ export interface SyncedAlertEvent {
 export interface ServerOrderReminder {
   id: string;
   orderId?: string;
+  previousIds?: string[];
   customerName: string;
+  customerPhone?: string;
+  customerDue?: string;
+  customerOrder?: string;
+  customerTemplate?: string;
+  customerBahasa?: string;
+  customerAddOn?: string;
+  customerJenis?: string;
+  price?: number;
   mainType: string;
   subType?: string;
   dueTimestamp: number;
@@ -61,6 +70,7 @@ export interface ServerOrderReminder {
   hasThreeHourAlerted: boolean;
   googleSheetLink?: string;
   language?: 'ms' | 'en';
+  updatedAtMs?: number;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -1360,7 +1370,16 @@ export async function syncOrderRemindersToBackend(
   orders: Array<{
     id: string;
     orderId?: string;
+    previousIds?: string[];
     customerName: string;
+    customerPhone?: string;
+    customerDue?: string;
+    customerOrder?: string;
+    customerTemplate?: string;
+    customerBahasa?: string;
+    customerAddOn?: string;
+    customerJenis?: string;
+    price?: number;
     mainType: string;
     subType?: string;
     dueTimestamp: number;
@@ -1371,6 +1390,7 @@ export async function syncOrderRemindersToBackend(
     hasThreeHourAlerted?: boolean;
     googleSheetLink?: string;
     language?: 'ms' | 'en';
+    updatedAtMs?: number;
   }>
 ): Promise<{
   success: boolean;

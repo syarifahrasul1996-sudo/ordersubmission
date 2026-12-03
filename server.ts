@@ -31,7 +31,16 @@ interface PushInstallationRecord {
 interface OrderReminderRecord {
   id: string; // historyId or unique order id
   orderId?: string;
+  previousIds?: string[];
   customerName: string;
+  customerPhone?: string;
+  customerDue?: string;
+  customerOrder?: string;
+  customerTemplate?: string;
+  customerBahasa?: string;
+  customerAddOn?: string;
+  customerJenis?: string;
+  price?: number;
   mainType: string;
   subType?: string;
   dueTimestamp: number;
@@ -42,6 +51,7 @@ interface OrderReminderRecord {
   hasThreeHourAlerted: boolean;
   googleSheetLink?: string;
   language?: 'ms' | 'en';
+  updatedAtMs?: number;
   createdAt?: string;
   updatedAt?: string;
   lastNotified20MinAt?: string;
@@ -217,8 +227,21 @@ async function startServer() {
     ].slice(0, 30);
   }
 
+  function isTempOrderIdServer(id?: unknown): boolean {
+    const s = String(id ?? "").trim().toLowerCase();
+    if (!s) return true;
+    return (
+      s.startsWith("sync-") ||
+      s.startsWith("temp-") ||
+      s.startsWith("draft_") ||
+      s.startsWith("order-") ||
+      /^\d{10,}$/.test(s)
+    );
+  }
+
   // Load persisted store from disk on startup
   function loadPersistedStoreFromDisk() {
+    let migratedOnLoad = false;
     try {
       if (!fs.existsSync(PUSH_STORE_PATH)) return;
       const raw = fs.readFileSync(PUSH_STORE_PATH, "utf8");
@@ -233,8 +256,26 @@ async function startServer() {
       }
       if (parsed.reminders && typeof parsed.reminders === "object") {
         for (const [k, v] of Object.entries(parsed.reminders)) {
-          if (v && v.id) {
-            memoryRemindersStore.set(k, v);
+          if (!v || !v.id) continue;
+          const vOrderId = String(v.orderId || "").trim();
+          const vId = String(v.id || k).trim();
+          const canonicalKey = !isTempOrderIdServer(vOrderId) ? vOrderId : vId;
+          const prevSet = new Set<string>(Array.isArray(v.previousIds) ? v.previousIds : []);
+          if (vId && vId !== canonicalKey) prevSet.add(vId);
+          if (k && k !== canonicalKey) prevSet.add(k);
+          const nextPrevIds = Array.from(prevSet).filter(Boolean).slice(-20);
+          const normalizedRecord: OrderReminderRecord = {
+            ...v,
+            id: canonicalKey,
+            orderId: vOrderId || canonicalKey,
+            ...(nextPrevIds.length > 0 ? { previousIds: nextPrevIds } : {}),
+          };
+          const existing = memoryRemindersStore.get(canonicalKey);
+          if (!existing || (Number(normalizedRecord.updatedAtMs) || 0) >= (Number(existing.updatedAtMs) || 0)) {
+            memoryRemindersStore.set(canonicalKey, normalizedRecord);
+          }
+          if (canonicalKey !== k || canonicalKey !== vId) {
+            migratedOnLoad = true;
           }
         }
       }
@@ -293,6 +334,10 @@ async function startServer() {
       console.log(
         `[Push Store] Loaded ${memoryInstallationStore.size} installations, ${webPushSubscriptionsStore.size} webPush subs, ${presenceDevicesStore.size} devices, ${memoryRemindersStore.size} reminders from disk`
       );
+      if (migratedOnLoad) {
+        console.log("[Push Store] Migrated mismatched reminder keys to canonical orderIds.");
+        writeStoreSyncAtomic();
+      }
     } catch (err: any) {
       console.warn("[Push Store] Failed to load persisted store:", err?.message || err);
     }
@@ -493,7 +538,16 @@ async function startServer() {
           const record: OrderReminderRecord = {
             id: doc.id,
             orderId: data.orderId || doc.id,
+            ...(Array.isArray(data.previousIds) ? { previousIds: data.previousIds } : (existing?.previousIds ? { previousIds: existing.previousIds } : {})),
             customerName: data.customerName || "Pelanggan",
+            customerPhone: data.customerPhone || existing?.customerPhone || "",
+            customerDue: data.customerDue || existing?.customerDue || "",
+            customerOrder: data.customerOrder || existing?.customerOrder || "",
+            customerTemplate: data.customerTemplate || existing?.customerTemplate || "",
+            customerBahasa: data.customerBahasa || existing?.customerBahasa || "",
+            customerAddOn: data.customerAddOn || existing?.customerAddOn || "",
+            customerJenis: data.customerJenis || existing?.customerJenis || "",
+            price: typeof data.price === "number" ? data.price : (existing?.price ?? 0),
             mainType: data.mainType || "Pesanan",
             subType: data.subType || "",
             dueTimestamp: Number(data.dueTimestamp || 0),
@@ -504,6 +558,7 @@ async function startServer() {
             hasThreeHourAlerted: Boolean(data.hasThreeHourAlerted || existing?.hasThreeHourAlerted),
             googleSheetLink: data.googleSheetLink || "",
             language: data.language === "en" ? "en" : "ms",
+            updatedAtMs: typeof data.updatedAtMs === "number" ? data.updatedAtMs : existing?.updatedAtMs,
             updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : (data.updatedAt || existing?.updatedAt),
           };
           memoryRemindersStore.set(doc.id, record);
@@ -1366,56 +1421,147 @@ async function startServer() {
       let hasMeaningfulChange = false;
 
       for (const ord of orders) {
-        if (!ord || !ord.id || !ord.dueTimestamp) continue;
+        if (!ord || !ord.id) continue;
 
-        const safeId = String(ord.id);
-        const existingMem = memoryRemindersStore.get(safeId);
-        const nextDueTimestamp = Number(ord.dueTimestamp);
+        const safeId = String(ord.id).trim();
+        const safeOrderId = String(ord.orderId || safeId).trim();
+        const prevIdsInput = Array.isArray(ord.previousIds)
+          ? ord.previousIds.map((p: any) => String(p || "").trim()).filter(Boolean)
+          : [];
+        const canonicalKey = !isTempOrderIdServer(safeOrderId) ? safeOrderId : safeId;
+
+        let existingMem =
+          memoryRemindersStore.get(canonicalKey) ||
+          memoryRemindersStore.get(safeId) ||
+          memoryRemindersStore.get(safeOrderId);
+        if (!existingMem) {
+          for (const pid of prevIdsInput) {
+            const candidate = memoryRemindersStore.get(pid);
+            if (
+              candidate &&
+              (isTempOrderIdServer(pid) ||
+                candidate.orderId === canonicalKey ||
+                candidate.id === canonicalKey ||
+                candidate.customerDue === ord.customerDue ||
+                !candidate.customerDue)
+            ) {
+              existingMem = candidate;
+              break;
+            }
+          }
+        }
+
+        const mergedPrevIds = Array.from(
+          new Set(
+            [
+              ...(Array.isArray(existingMem?.previousIds) ? existingMem.previousIds : []),
+              ...prevIdsInput,
+              safeId,
+              existingMem?.id,
+              existingMem?.orderId,
+            ]
+              .map((v) => String(v || "").trim())
+              .filter((v) => v && v !== canonicalKey)
+          )
+        ).slice(-20);
+
+        const incomingDueTimestamp = Number(ord.dueTimestamp) || 0;
+        const incomingUpdatedAtMs = Number(ord.updatedAtMs) || 0;
+        const existingUpdatedAtMs = Number(existingMem?.updatedAtMs) || (existingMem?.updatedAt ? Date.parse(existingMem.updatedAt) || 0 : 0);
+        const acceptIncomingFields = !existingMem || incomingUpdatedAtMs > existingUpdatedAtMs;
+
+        const nextDueTimestamp = acceptIncomingFields
+          ? (incomingDueTimestamp || existingMem?.dueTimestamp || 0)
+          : (existingMem?.dueTimestamp || incomingDueTimestamp || 0);
+
         const wasRescheduledFuture =
+          acceptIncomingFields &&
           existingMem &&
           nextDueTimestamp !== existingMem.dueTimestamp &&
           nextDueTimestamp > Date.now();
 
         const nextRecord: OrderReminderRecord = {
-          id: safeId,
-          orderId: ord.orderId || safeId,
-          customerName: String(ord.customerName || 'Pelanggan'),
-          mainType: String(ord.mainType || 'Pesanan'),
-          subType: ord.subType ? String(ord.subType) : '',
+          id: canonicalKey,
+          orderId: acceptIncomingFields ? (safeOrderId || existingMem?.orderId || canonicalKey) : (existingMem?.orderId || safeOrderId || canonicalKey),
+          ...(mergedPrevIds.length > 0 ? { previousIds: mergedPrevIds } : {}),
+          customerName: acceptIncomingFields ? String(ord.customerName || existingMem?.customerName || 'Pelanggan') : (existingMem?.customerName || String(ord.customerName || 'Pelanggan')),
+          customerPhone: acceptIncomingFields ? String(ord.customerPhone ?? existingMem?.customerPhone ?? '') : (existingMem?.customerPhone || String(ord.customerPhone || '')),
+          customerDue: acceptIncomingFields ? String(ord.customerDue ?? existingMem?.customerDue ?? '') : (existingMem?.customerDue || String(ord.customerDue || '')),
+          customerOrder: acceptIncomingFields ? String(ord.customerOrder ?? existingMem?.customerOrder ?? '') : (existingMem?.customerOrder || String(ord.customerOrder || '')),
+          customerTemplate: acceptIncomingFields ? String(ord.customerTemplate ?? existingMem?.customerTemplate ?? '') : (existingMem?.customerTemplate || String(ord.customerTemplate || '')),
+          customerBahasa: acceptIncomingFields ? String(ord.customerBahasa ?? existingMem?.customerBahasa ?? '') : (existingMem?.customerBahasa || String(ord.customerBahasa || '')),
+          customerAddOn: acceptIncomingFields ? String(ord.customerAddOn ?? existingMem?.customerAddOn ?? '') : (existingMem?.customerAddOn || String(ord.customerAddOn || '')),
+          customerJenis: acceptIncomingFields ? String(ord.customerJenis ?? existingMem?.customerJenis ?? '') : (existingMem?.customerJenis || String(ord.customerJenis || '')),
+          price: acceptIncomingFields
+            ? (typeof ord.price === 'number' && Number.isFinite(ord.price) ? ord.price : (existingMem?.price ?? 0))
+            : (existingMem?.price ?? (typeof ord.price === 'number' ? ord.price : 0)),
+          mainType: acceptIncomingFields ? String(ord.mainType || existingMem?.mainType || 'Pesanan') : (existingMem?.mainType || String(ord.mainType || 'Pesanan')),
+          subType: acceptIncomingFields ? (ord.subType ? String(ord.subType) : (existingMem?.subType || '')) : (existingMem?.subType || (ord.subType ? String(ord.subType) : '')),
           dueTimestamp: nextDueTimestamp,
-          isDelivered: Boolean(ord.isDelivered),
-          isDeleted: Boolean(ord.isDeleted),
+          isDelivered: acceptIncomingFields ? Boolean(ord.isDelivered) : Boolean(existingMem?.isDelivered),
+          isDeleted: acceptIncomingFields ? Boolean(ord.isDeleted) : Boolean(existingMem?.isDeleted),
           hasNotified20Min: wasRescheduledFuture ? Boolean(ord.hasNotified20Min) : Boolean(ord.hasNotified20Min || existingMem?.hasNotified20Min),
           hasDueAlerted: wasRescheduledFuture ? Boolean(ord.hasDueAlerted) : Boolean(ord.hasDueAlerted || existingMem?.hasDueAlerted),
           hasThreeHourAlerted: wasRescheduledFuture ? Boolean(ord.hasThreeHourAlerted) : Boolean(ord.hasThreeHourAlerted || existingMem?.hasThreeHourAlerted),
-          googleSheetLink: ord.googleSheetLink ? String(ord.googleSheetLink) : (existingMem?.googleSheetLink || ''),
-          language: ord.language === 'en' ? 'en' : 'ms',
+          googleSheetLink: acceptIncomingFields
+            ? (ord.googleSheetLink ? String(ord.googleSheetLink) : (existingMem?.googleSheetLink || ''))
+            : (existingMem?.googleSheetLink || (ord.googleSheetLink ? String(ord.googleSheetLink) : '')),
+          language: ord.language === 'en' ? 'en' : (existingMem?.language || 'ms'),
+          updatedAtMs: acceptIncomingFields ? (incomingUpdatedAtMs || Date.now()) : existingUpdatedAtMs,
           createdAt: existingMem?.createdAt || new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
+          updatedAt: acceptIncomingFields ? new Date().toISOString() : (existingMem?.updatedAt || new Date().toISOString()),
         };
+
+        // Delete any superseded temporary or previous keys so old IDs are never resurrected across devices
+        for (const oldKey of [safeId, ...prevIdsInput]) {
+          if (!oldKey || oldKey === canonicalKey) continue;
+          const oldEntry = memoryRemindersStore.get(oldKey);
+          if (
+            oldEntry &&
+            (oldKey === safeId ||
+              isTempOrderIdServer(oldKey) ||
+              oldEntry.orderId === canonicalKey ||
+              oldEntry.customerDue === nextRecord.customerDue ||
+              !oldEntry.customerDue)
+          ) {
+            memoryRemindersStore.delete(oldKey);
+            hasMeaningfulChange = true;
+            if (db && firestoreAvailable) {
+              try {
+                db.collection("orderReminders").doc(oldKey).set({ isDeleted: true, updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => {});
+              } catch (_) {}
+            }
+          }
+        }
 
         if (
           !existingMem ||
+          existingMem.id !== canonicalKey ||
           existingMem.dueTimestamp !== nextRecord.dueTimestamp ||
           existingMem.isDelivered !== nextRecord.isDelivered ||
           existingMem.isDeleted !== nextRecord.isDeleted ||
           existingMem.googleSheetLink !== nextRecord.googleSheetLink ||
-          existingMem.customerName !== nextRecord.customerName
+          existingMem.customerName !== nextRecord.customerName ||
+          existingMem.customerPhone !== nextRecord.customerPhone ||
+          existingMem.customerDue !== nextRecord.customerDue ||
+          existingMem.price !== nextRecord.price
         ) {
           hasMeaningfulChange = true;
         }
 
-        memoryRemindersStore.set(safeId, nextRecord);
+        memoryRemindersStore.set(canonicalKey, nextRecord);
 
-        reminderStates[safeId] = {
+        const stateSummary = {
           hasNotified20Min: nextRecord.hasNotified20Min,
           hasDueAlerted: nextRecord.hasDueAlerted,
           hasThreeHourAlerted: nextRecord.hasThreeHourAlerted,
         };
+        reminderStates[safeId] = stateSummary;
+        reminderStates[canonicalKey] = stateSummary;
 
-        if (db && firestoreAvailable) {
+        if (db && firestoreAvailable && (!existingMem || hasMeaningfulChange)) {
           try {
-            const docRef = db.collection("orderReminders").doc(safeId);
+            const docRef = db.collection("orderReminders").doc(canonicalKey);
             docRef.set({
               ...nextRecord,
               updatedAt: FieldValue.serverTimestamp(),
@@ -1428,10 +1574,8 @@ async function startServer() {
         }
       }
 
-      if (hasMeaningfulChange || orders.length > 0) {
-        schedulePersistToDisk();
-      }
       if (hasMeaningfulChange) {
+        schedulePersistToDisk();
         broadcastNotificationSync("reminders_updated", { count: orders.length });
       }
 
@@ -1469,6 +1613,7 @@ async function startServer() {
       let storeModified = false;
 
       for (const order of activeOrders) {
+        if (!order.dueTimestamp || order.dueTimestamp <= 0) continue;
         const timeUntilDue = order.dueTimestamp - now;
         const lang = order.language || 'ms';
 
@@ -1753,7 +1898,144 @@ async function startServer() {
   // Application Data & Proxy Endpoints
   // ==========================================
 
-  // Server-side proxy for Google Apps Script requests to bypass browser CORS & script injection limits
+  function validateAppsScriptTargetUrl(rawUrl: unknown): URL | null {
+    if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
+    try {
+      const target = new URL(rawUrl.trim());
+      if (
+        target.origin !== "https://script.google.com" ||
+        target.username ||
+        target.password ||
+        !/^\/macros\/s\/[\w-]+\/exec$/.test(target.pathname)
+      ) {
+        return null;
+      }
+      return target;
+    } catch {
+      return null;
+    }
+  }
+
+  async function forwardToAppsScript(
+    target: URL,
+    options: { payload?: Record<string, any>; signal: AbortSignal }
+  ): Promise<{ ok: boolean; status: number; data: any }> {
+    const serverSecret = (process.env.APPS_SCRIPT_SECRET || "").trim();
+    const isWrite = options.payload !== undefined;
+
+    const finalTarget = new URL(target.toString());
+    let finalPayload = options.payload;
+    if (serverSecret) {
+      if (isWrite && finalPayload && !finalPayload.secret) {
+        finalPayload = { ...finalPayload, secret: serverSecret };
+      } else if (!isWrite && !finalTarget.searchParams.has("secret")) {
+        finalTarget.searchParams.set("secret", serverSecret);
+      }
+    }
+
+    let upstream = await fetch(finalTarget, {
+      method: isWrite ? "POST" : "GET",
+      headers: isWrite
+        ? { "Content-Type": "text/plain;charset=utf-8" }
+        : { Accept: "application/json" },
+      body: isWrite ? JSON.stringify(finalPayload) : undefined,
+      redirect: "manual",
+      signal: options.signal,
+    });
+
+    if ([301, 302, 303].includes(upstream.status)) {
+      const redirectUrl = new URL(upstream.headers.get("location") || "", finalTarget);
+      if (redirectUrl.origin !== "https://script.googleusercontent.com") {
+        return {
+          ok: false,
+          status: 502,
+          data: {
+            error: "Apps Script redirected to a sign-in or access page. Check deployment access ('Anyone').",
+          },
+        };
+      }
+      upstream = await fetch(redirectUrl, { redirect: "error", signal: options.signal });
+    }
+
+    if (!upstream.ok) {
+      return {
+        ok: false,
+        status: 502,
+        data: { error: `Apps Script returned HTTP ${upstream.status}` },
+      };
+    }
+
+    const rawText = await upstream.text();
+    const trimmed = rawText.trim();
+    if (!trimmed || trimmed.startsWith("<")) {
+      return {
+        ok: false,
+        status: 502,
+        data: {
+          error: "Apps Script returned an HTML page instead of JSON. Check Web App access ('Anyone') and URL.",
+        },
+      };
+    }
+
+    try {
+      return { ok: true, status: 200, data: JSON.parse(trimmed) };
+    } catch {
+      return {
+        ok: false,
+        status: 502,
+        data: { error: "Apps Script did not return readable JSON." },
+      };
+    }
+  }
+
+  // Relay for both GET and POST Google Apps Script requests (matches /api/sheet-request.ts)
+  app.post(["/api/sheet-request", "/api/sheet-request/"], async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const body = req.body || {};
+    const target = validateAppsScriptTargetUrl(body.url);
+    if (!target) {
+      return res.status(400).json({ error: "Invalid Apps Script deployment URL" });
+    }
+
+    const isWrite = body.payload !== undefined;
+    if (isWrite && (!body.payload || typeof body.payload !== "object" || Array.isArray(body.payload))) {
+      return res.status(400).json({ error: "Invalid order request" });
+    }
+
+    const controller = new AbortController();
+    let isTimeout = false;
+    const timeoutId = setTimeout(() => {
+      isTimeout = true;
+      controller.abort();
+    }, 45000);
+
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        clearTimeout(timeoutId);
+        controller.abort();
+      }
+    });
+
+    try {
+      const result = await forwardToAppsScript(target, {
+        payload: isWrite ? body.payload : undefined,
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      if (!res.headersSent) {
+        return res.status(result.status).json(result.data);
+      }
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      if (res.headersSent) return;
+      if (err?.name === "AbortError" || isTimeout) {
+        return res.status(504).json({ error: "Apps Script request timed out" });
+      }
+      return res.status(502).json({ error: "Apps Script did not return a readable response" });
+    }
+  });
+
+  // Server-side proxy for GET Google Apps Script requests to bypass browser CORS & script injection limits
   app.get("/api/sync-proxy", async (req, res) => {
     const controller = new AbortController();
     let isTimeout = false;
@@ -1762,33 +2044,24 @@ async function startServer() {
       controller.abort();
     }, 50000);
 
-    req.on("close", () => {
-      clearTimeout(timeoutId);
-      if (!res.headersSent) {
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        clearTimeout(timeoutId);
         controller.abort();
       }
     });
 
     try {
-      const targetUrl = req.query.url as string;
-      if (!targetUrl || (!targetUrl.startsWith("https://script.google.com/") && !targetUrl.startsWith("http://script.google.com/"))) {
+      const target = validateAppsScriptTargetUrl(req.query.url);
+      if (!target) {
         clearTimeout(timeoutId);
-        return res.status(400).json({ error: "Invalid or missing target URL" });
+        return res.status(400).json({ error: "Invalid or missing Apps Script deployment URL" });
       }
 
-      const response = await fetch(targetUrl, {
-        signal: controller.signal,
-        redirect: "follow",
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        },
-      });
+      const result = await forwardToAppsScript(target, { signal: controller.signal });
       clearTimeout(timeoutId);
-
-      const text = await response.text();
       if (!res.headersSent) {
-        res.setHeader("Content-Type", "application/json");
-        res.send(text);
+        return res.status(result.status).json(result.data);
       }
     } catch (err: any) {
       clearTimeout(timeoutId);
@@ -1800,7 +2073,7 @@ async function startServer() {
       }
 
       console.error("Sync proxy error:", err?.message || err);
-      res.status(500).json({ error: err?.message || "Proxy request failed" });
+      res.status(502).json({ error: err?.message || "Proxy request failed" });
     }
   });
 
