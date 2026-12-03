@@ -26,6 +26,22 @@ export function OutputView({ onCopy }: { onCopy: (msg: string) => void }) {
     });
   };
 
+  const handleCopyAndOpenWhatsApp = (msg: string) => {
+    onCopy(msg);
+    const phone = state.customerPhone || state.phone || '';
+    const encoded = encodeURIComponent(msg);
+    let waUrl = `https://wa.me/?text=${encoded}`;
+    if (phone) {
+      let digits = phone.replace(/\D/g, '');
+      if (digits.startsWith('0')) digits = '6' + digits;
+      else if (digits.startsWith('1') && (digits.length === 9 || digits.length === 10)) digits = '60' + digits;
+      if (digits.length >= 8) {
+        waUrl = `https://wa.me/${digits}?text=${encoded}`;
+      }
+    }
+    window.open(waUrl, '_blank');
+  };
+
   return (
     <div className="flex flex-col p-4 sm:p-6 space-y-8 text-center pb-[calc(env(safe-area-inset-bottom)+4rem)]">
       <div className="pt-6 sm:pt-8 w-full flex flex-col items-center">
@@ -44,7 +60,8 @@ export function OutputView({ onCopy }: { onCopy: (msg: string) => void }) {
             </p>
             <AutoResizeTextarea value={msg} />
             <button 
-              onClick={() => onCopy(msg)}
+              onClick={() => handleCopyAndOpenWhatsApp(msg)}
+              title={appLanguage === 'ms' ? 'Salin & Buka WhatsApp' : 'Copy & Open WhatsApp'}
               className="absolute top-8 sm:top-9 right-2 sm:right-3 w-10 h-10 sm:w-12 sm:h-12 bg-white border border-gray-100 rounded-full flex items-center justify-center text-primary shadow-sm active:scale-90 transition-all hover:bg-surface"
             >
               <Copy className="w-4 h-4 sm:w-5 sm:h-5" />
