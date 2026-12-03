@@ -30,13 +30,13 @@ export function OutputView({ onCopy }: { onCopy: (msg: string) => void }) {
     onCopy(msg);
     const phone = state.customerPhone || state.phone || '';
     const encoded = encodeURIComponent(msg);
-    let waUrl = `https://wa.me/?text=${encoded}`;
+    let waUrl = `https://api.whatsapp.com/send?text=${encoded}`;
     if (phone) {
       let digits = phone.replace(/\D/g, '');
       if (digits.startsWith('0')) digits = '6' + digits;
       else if (digits.startsWith('1') && (digits.length === 9 || digits.length === 10)) digits = '60' + digits;
       if (digits.length >= 8) {
-        waUrl = `https://wa.me/${digits}?text=${encoded}`;
+        waUrl = `https://api.whatsapp.com/send?phone=${digits}&text=${encoded}`;
       }
     }
     window.open(waUrl, '_blank');
