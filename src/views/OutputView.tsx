@@ -2,9 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, AlertCircle } from 'lucide-react';
 import { useAppContext } from '../AppContext';
+import { calculateDeadline, generateMessages } from '../utils';
 
 export function OutputView({ onCopy }: { onCopy: (msg: string) => void }) {
-  const { generatedMessages, state, reset, pushView, appLanguage } = useAppContext();
+  const { generatedMessages, state, setState, setGeneratedMessages, reset, pushView, appLanguage } = useAppContext();
   const [confirmAction, setConfirmAction] = useState<{ title?: string; message: string; onConfirm: () => void } | null>(null);
 
   useEffect(() => {
@@ -27,9 +28,18 @@ export function OutputView({ onCopy }: { onCopy: (msg: string) => void }) {
   };
 
   const handleCopyAndOpenWhatsApp = (msg: string) => {
-    onCopy(msg);
+    const currentNow = Date.now();
+    const updatedState = { ...state, timestamp: currentNow };
+    setState(updatedState);
+    const newDlInfo = calculateDeadline(updatedState, appLanguage);
+    const newMessages = generateMessages(updatedState, newDlInfo, appLanguage);
+    setGeneratedMessages(newMessages);
+
+    const textToCopy = newMessages[0] || msg;
+    onCopy(textToCopy);
+
     const phone = state.customerPhone || state.phone || '';
-    const encoded = encodeURIComponent(msg);
+    const encoded = encodeURIComponent(textToCopy);
     let waUrl = `https://api.whatsapp.com/send?text=${encoded}`;
     if (phone) {
       let digits = phone.replace(/\D/g, '');

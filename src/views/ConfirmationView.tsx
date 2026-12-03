@@ -4,7 +4,7 @@ import { useAppContext } from '../AppContext';
 import { calculateDeadline, generateMessages } from '../utils';
 
 export function ConfirmationView({ onGenerated }: { onGenerated: () => void }) {
-  const { state, pushView, popView, setGeneratedMessages, saveOrderToHistory, appLanguage } = useAppContext();
+  const { state, setState, pushView, popView, setGeneratedMessages, saveOrderToHistory, appLanguage } = useAppContext();
   const [copied, setCopied] = useState(false);
 
   const isE = state.isEditMode;
@@ -26,8 +26,11 @@ export function ConfirmationView({ onGenerated }: { onGenerated: () => void }) {
   });
 
   const handleGenerate = () => {
-    const finalDlInfo = calculateDeadline(state, appLanguage);
-    const messages = generateMessages(state, finalDlInfo, appLanguage);
+    const currentNow = Date.now();
+    const updatedState = { ...state, timestamp: currentNow };
+    setState(updatedState);
+    const finalDlInfo = calculateDeadline(updatedState, appLanguage);
+    const messages = generateMessages(updatedState, finalDlInfo, appLanguage);
     setGeneratedMessages(messages);
     saveOrderToHistory(messages);
     pushView('output');
