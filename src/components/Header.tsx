@@ -55,15 +55,6 @@ export function Header() {
         )}
 
         <div className="flex items-center space-x-1.5 sm:space-x-2">
-          {/* Quick desktop New Order button */}
-          <button
-            onClick={() => setShowNewOrderModal(true)}
-            className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary text-white text-xs font-bold shadow-sm shadow-primary/20 hover:bg-primary/90 active:scale-95 transition-all cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-            <span>{appLanguage === 'ms' ? 'Tempahan Baru' : 'New Order'}</span>
-          </button>
-
           {!isPrimaryTab && (
             <button 
               onClick={goHome}

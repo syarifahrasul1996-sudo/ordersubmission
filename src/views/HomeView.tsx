@@ -10,7 +10,8 @@ import {
   RefreshCcw, 
   AlertCircle,
   Calendar,
-  Hourglass
+  Hourglass,
+  Wallet
 } from 'lucide-react';
 import { useAppContext } from '../AppContext';
 import { cn } from '../cn';
@@ -166,6 +167,28 @@ console.log(
     return ts >= tomorrowStart.getTime() && ts <= tomorrowEnd.getTime();
   }).length;
 
+  const todayRevenueData = React.useMemo(() => {
+    if (!history || !Array.isArray(history)) return { revenue: 0, count: 0 };
+    let revenue = 0;
+    let count = 0;
+
+    history.forEach(item => {
+      const st = item.state || {};
+      const itemTime = Number(item.timestamp) || Number(st.lastModifiedLocally) || 0;
+      if (!itemTime) return;
+      const d = new Date(itemTime);
+      if (d.getFullYear() === todayStart.getFullYear() && d.getMonth() === todayStart.getMonth() && d.getDate() === todayStart.getDate()) {
+        const p = Number(st.price || st.bayaran || st.harga || 0);
+        if (!Number.isNaN(p) && p > 0) {
+          revenue += p;
+        }
+        count++;
+      }
+    });
+
+    return { revenue, count };
+  }, [history]);
+
   return (
     <div className="flex flex-col p-3.5 sm:p-4 space-y-3.5 pb-[calc(env(safe-area-inset-bottom)+6.5rem)] animate-fade-in">
       
@@ -255,6 +278,31 @@ console.log(
             </span>
           </div>
         </button>
+      </div>
+
+      {/* 2.5 Today's Revenue Counter Card */}
+      <div className="bg-emerald-500/10 dark:bg-emerald-500/5 border border-emerald-500/20 rounded-2xl p-3.5 flex items-center justify-between shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+            <Wallet className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[10px] font-black uppercase tracking-widest text-emerald-700 dark:text-emerald-400">
+              {appLanguage === 'ms' ? "Pendapatan Hari Ini" : "Today's Revenue"}
+            </p>
+            <p className="font-mono font-black text-2xl text-emerald-600 dark:text-emerald-400 leading-tight">
+              RM {todayRevenueData.revenue.toFixed(2)}
+            </p>
+          </div>
+        </div>
+        <div className="text-right">
+          <span className="font-mono font-bold text-sm text-text block">
+            {todayRevenueData.count} {appLanguage === 'ms' ? 'pesanan' : 'orders'}
+          </span>
+          <span className="text-[10px] text-subtext font-semibold">
+            {appLanguage === 'ms' ? 'direkodkan hari ini' : 'recorded today'}
+          </span>
+        </div>
       </div>
 
       {/* 3. Re-designed ETA Calculator Card (Highly Compact) */}
