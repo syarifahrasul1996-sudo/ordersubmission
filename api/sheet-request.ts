@@ -1,4 +1,5 @@
 import { type ApiRequest, type ApiResponse, readBody, sendJson } from "./_lib/push.js";
+import { getBuiltInSheetSecret } from "./_lib/sheetSecret.js";
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader("Cache-Control", "no-store");
@@ -20,7 +21,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return sendJson(res, 400, { error: "Invalid order request" });
   }
 
-  const serverSecret = (process.env.APPS_SCRIPT_SECRET || "").trim();
+  const serverSecret = getBuiltInSheetSecret(target, body.payload);
   const finalTarget = new URL(target.toString());
   let finalPayload = body.payload;
   if (serverSecret) {

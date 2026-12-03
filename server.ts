@@ -7,6 +7,7 @@ import { createServer as createViteServer } from "vite";
 import { initializeApp, getApps, App } from "firebase-admin/app";
 import { getFirestore, FieldValue, Firestore } from "firebase-admin/firestore";
 import { getMessaging, Messaging } from "firebase-admin/messaging";
+import { getBuiltInSheetSecret } from "./api/_lib/sheetSecret.js";
 
 function timingSafeCompare(stored: string, provided: string): boolean {
   if (!stored || !provided) return false;
@@ -1920,7 +1921,7 @@ async function startServer() {
     target: URL,
     options: { payload?: Record<string, any>; signal: AbortSignal }
   ): Promise<{ ok: boolean; status: number; data: any }> {
-    const serverSecret = (process.env.APPS_SCRIPT_SECRET || "").trim();
+    const serverSecret = getBuiltInSheetSecret(target, options.payload);
     const isWrite = options.payload !== undefined;
 
     const finalTarget = new URL(target.toString());
