@@ -258,18 +258,59 @@ export async function syncSheetConfigsToServer(
 }
 
 export async function deleteSavedOrderFromCloud(
-  item: Pick<OrderHistoryItem, 'id'> & { state?: Pick<OrderHistoryItem['state'], 'orderId' | 'spreadsheetId' | 'scriptUrl'> },
+  item: Pick<OrderHistoryItem, 'id'> & {
+    state?: Pick<
+      OrderHistoryItem['state'],
+      | 'orderId'
+      | 'historyId'
+      | 'previousOrderIds'
+      | 'spreadsheetId'
+      | 'scriptUrl'
+      | 'customerName'
+      | 'customerPhone'
+      | 'customerDue'
+      | 'customerOrder'
+    >;
+  },
   fallbackSpreadsheetId: string,
 ) {
   const spreadsheetId = item.state?.spreadsheetId || fallbackSpreadsheetId;
-  const orderId = String(item.state?.orderId || item.id || '').trim();
+  const rawOrderId = String(item.state?.orderId || '').trim();
+  const rawItemId = String(item.id || '').trim();
+  const customerName = String(item.state?.customerName || '').trim();
+  const customerPhone = String(item.state?.customerPhone || '').trim();
+  const customerDue = String(item.state?.customerDue || '').trim();
+  const customerOrder = String(item.state?.customerOrder || '').trim();
+  const previousIds = Array.isArray(item.state?.previousOrderIds) ? item.state.previousOrderIds : [];
+  const syncFallbackId = customerName
+    ? `SYNC-${customerName}-${customerPhone}-${customerDue}`
+        .replace(/\s+/g, '-')
+        .replace(/[^a-zA-Z0-9-]/g, '')
+    : '';
+  const orderId = rawOrderId || rawItemId || syncFallbackId;
+  const oldOrderId =
+    [rawItemId, String(item.state?.historyId || '').trim(), ...previousIds, syncFallbackId]
+      .find((candidate) => candidate && candidate !== orderId) || '';
   const scriptUrl = item.state?.scriptUrl || getActiveScriptUrl(spreadsheetId);
-  if (!spreadsheetId || !orderId || !isValidAppsScriptUrl(scriptUrl)) {
+  if (!spreadsheetId || (!orderId && !customerName) || !isValidAppsScriptUrl(scriptUrl)) {
     throw new Error('The order is missing its Google Sheets connection or order ID.');
   }
 
-  // Delete by exact ID so similar orders from the same customer stay separate.
-  const payload = { action: 'delete_order', spreadsheetId, orderId };
+  // Include fallback customer identifiers so legacy sheet rows without an Order ID can still be matched and deleted.
+  const payload: Record<string, any> = {
+    action: 'delete_order',
+    spreadsheetId,
+    orderId,
+    ...(oldOrderId ? { oldOrderId } : {}),
+    ...(customerName
+      ? {
+          customerName,
+          customerPhone,
+          customerDue,
+          customerOrder,
+        }
+      : {}),
+  };
   const result = await postToGoogleScript(scriptUrl, payload);
   if (result?.status !== 'success') {
     throw new Error(result?.message || 'Google Sheets rejected the deletion.');

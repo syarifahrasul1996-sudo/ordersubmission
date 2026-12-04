@@ -317,8 +317,29 @@ export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (i
       if (mergedSignature) orderKeysBySignature.set(mergedSignature, key);
     };
 
+    const deletedSignatures = new Set(
+      history
+        .filter(item => item.state?.isDeleted)
+        .map(item => signatureFor({
+          name: item.state?.customerName || item.state?.name || '',
+          phone: item.state?.customerPhone || item.state?.phone || '',
+          order: item.state?.customerOrder || item.state?.mainType || '',
+          due: item.state?.customerDue || '',
+        }))
+        .filter(Boolean)
+    );
+
     remoteOrders.forEach(order => {
-      if (!deletedIds.has(String(order.orderId || '').trim())) addOrMergeOrder(order, false);
+      const remoteOrderId = String(order.orderId || '').trim();
+      const remoteSignature = signatureFor(order);
+      const remoteSyncId = `SYNC-${order.name || 'UNKNOWN'}-${order.phone || ''}-${order.due || ''}`
+        .replace(/\s+/g, '-')
+        .replace(/[^a-zA-Z0-9-]/g, '');
+      const isDeletedRemote =
+        (remoteOrderId && deletedIds.has(remoteOrderId)) ||
+        (remoteSyncId && deletedIds.has(remoteSyncId)) ||
+        (remoteSignature && (deletedIds.has(`sig:${remoteSignature}`) || deletedSignatures.has(remoteSignature)));
+      if (!isDeletedRemote) addOrMergeOrder(order, false);
     });
     localOrders.forEach((order) => addOrMergeOrder(order, true));
     const orders = Array.from(ordersByIdentity.values());
@@ -559,16 +580,27 @@ export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (i
 
   const [showInvalidModal, setShowInvalidModal] = useState(false);
   const [deletingOrderId, setDeletingOrderId] = useState('');
+  const [confirmInvalidDeleteId, setConfirmInvalidDeleteId] = useState('');
   const [deleteError, setDeleteError] = useState('');
 
-  const handleInvalidOrderDelete = async (order: { orderId?: string; name?: string; spreadsheetId?: string; duplicateOrderId?: boolean }) => {
+  const handleInvalidOrderDelete = async (order: {
+    orderId?: string;
+    name?: string;
+    phone?: string;
+    due?: string;
+    order?: string;
+    jenisTempahan?: string;
+    spreadsheetId?: string;
+    duplicateOrderId?: boolean;
+  }) => {
     const id = String(order.orderId || '').trim();
     if (!id || order.duplicateOrderId || deletingOrderId) return;
-    const name = order.name || id;
-    const message = appLanguage === 'ms'
-      ? `Padam tempahan ${name}? Rekod Google Sheet juga akan dipadamkan semasa penyelarasan.`
-      : `Delete the order for ${name}? Its Google Sheet record will also be removed when it syncs.`;
-    if (!window.confirm(message)) return;
+    if (confirmInvalidDeleteId !== id) {
+      setConfirmInvalidDeleteId(id);
+      setDeleteError('');
+      return;
+    }
+    setConfirmInvalidDeleteId('');
     setDeletingOrderId(id);
     setDeleteError('');
     try {
@@ -577,6 +609,10 @@ export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (i
         state: {
           orderId: id,
           spreadsheetId: order.spreadsheetId || state.spreadsheetId,
+          customerName: order.name || '',
+          customerPhone: order.phone || '',
+          customerDue: order.due || '',
+          customerOrder: order.order || order.jenisTempahan || '',
         },
       }, state.spreadsheetId);
       deleteOrderFromHistory(id);
@@ -723,17 +759,38 @@ export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (i
                       </div>
                     </button>
                     {order.orderId && !order.duplicateOrderId ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleInvalidOrderDelete(order)}
-                        disabled={Boolean(deletingOrderId)}
-                        aria-label={appLanguage === 'ms' ? `Padam tempahan ${order.name || order.orderId}` : `Delete order for ${order.name || order.orderId}`}
-                        className="mr-3 grid h-9 w-9 shrink-0 place-items-center rounded-full text-red-600 hover:bg-red-50 disabled:opacity-50"
-                      >
-                        {deletingOrderId === order.orderId
-                          ? <RefreshCcw className="h-4 w-4 animate-spin" />
-                          : <Trash2 className="h-4 w-4" />}
-                      </button>
+                      confirmInvalidDeleteId === order.orderId ? (
+                        <div className="mr-3 flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleInvalidOrderDelete(order)}
+                            disabled={Boolean(deletingOrderId)}
+                            className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-[10px] font-black hover:bg-red-700 disabled:opacity-50"
+                          >
+                            {appLanguage === 'ms' ? 'Padam' : 'Delete'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmInvalidDeleteId('')}
+                            disabled={Boolean(deletingOrderId)}
+                            className="px-2 py-1.5 rounded-lg bg-gray-100 text-text text-[10px] font-bold hover:bg-gray-200 disabled:opacity-50"
+                          >
+                            {appLanguage === 'ms' ? 'Batal' : 'Cancel'}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleInvalidOrderDelete(order)}
+                          disabled={Boolean(deletingOrderId)}
+                          aria-label={appLanguage === 'ms' ? `Padam tempahan ${order.name || order.orderId}` : `Delete order for ${order.name || order.orderId}`}
+                          className="mr-3 grid h-9 w-9 shrink-0 place-items-center rounded-full text-red-600 hover:bg-red-50 disabled:opacity-50"
+                        >
+                          {deletingOrderId === order.orderId
+                            ? <RefreshCcw className="h-4 w-4 animate-spin" />
+                            : <Trash2 className="h-4 w-4" />}
+                        </button>
+                      )
                     ) : (
                       <span className="mr-3 max-w-16 shrink-0 text-right text-[10px] text-subtext">
                         {order.duplicateOrderId

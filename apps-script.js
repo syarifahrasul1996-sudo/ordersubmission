@@ -142,7 +142,7 @@ function doPost(e) {
     if (action === "delete_order") {
       var orderId = String(data.orderId || "").trim();
       var oldOrderIdDel = String(data.oldOrderId || "").trim();
-      if (!orderId && !oldOrderIdDel) {
+      if (!orderId && !oldOrderIdDel && !data.customerName) {
         return jsonResponse("error", "Missing orderId");
       }
       var optionalContentDel = data.customerName ? {
@@ -396,6 +396,11 @@ function doPost(e) {
         targetSheet = ss.insertSheet(targetSheetEn);
       }
       ensureSheetSetup(targetSheet);
+
+      var targetValidationRow = (foundRow && foundSheet && foundSheet.getName() === targetSheet.getName())
+        ? foundRow
+        : Math.max(targetSheet.getLastRow(), 2);
+      rowData[7] = normalizeUrgencyForSheetCell(targetSheet, targetValidationRow, rowData[7]);
 
       if (foundRow && foundSheet) {
         if (foundSheet.getName() !== targetSheet.getName()) {
@@ -735,6 +740,58 @@ function ensureSheetSetup(sheet) {
   sheet.setFrozenRows(1);
 }
 
+function normalizeUrgencyForSheetCell(sheet, rowNum, rawUrgency) {
+  var lower = String(rawUrgency || "").toLowerCase().trim();
+  var category = "normal";
+  if (lower.indexOf("super") !== -1) category = "super";
+  else if (lower.indexOf("semi") !== -1) category = "semi";
+  else if (lower.indexOf("tidak") !== -1 || lower.indexOf("tak") !== -1 || lower.indexOf("not") !== -1 || lower.indexOf("normal") !== -1 || lower.indexOf("standard") !== -1) category = "normal";
+  else if (lower.indexOf("urgent") !== -1) category = "urgent";
+
+  var defaults = {
+    normal: "Tak Urgent",
+    semi: "Semi Urgent",
+    urgent: "Urgent",
+    super: "Super Urgent"
+  };
+
+  try {
+    var rowsToCheck = [];
+    if (rowNum >= 2) rowsToCheck.push(rowNum);
+    if (rowNum !== 2) rowsToCheck.push(2);
+
+    for (var i = 0; i < rowsToCheck.length; i++) {
+      var dv = sheet.getRange(rowsToCheck[i], 8).getDataValidation();
+      if (!dv) continue;
+      var criteriaType = dv.getCriteriaType();
+      var criteriaValues = dv.getCriteriaValues();
+      var options = [];
+      if (criteriaType === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST && Array.isArray(criteriaValues[0])) {
+        options = criteriaValues[0];
+      } else if (criteriaType === SpreadsheetApp.DataValidationCriteria.VALUE_IN_RANGE && criteriaValues[0] && criteriaValues[0].getValues) {
+        var vals = criteriaValues[0].getValues();
+        for (var r = 0; r < vals.length; r++) {
+          for (var c = 0; c < vals[r].length; c++) {
+            if (vals[r][c] !== "" && vals[r][c] !== null) options.push(String(vals[r][c]));
+          }
+        }
+      }
+      if (options.length > 0) {
+        for (var o = 0; o < options.length; o++) {
+          var opt = String(options[o] || "").trim();
+          var optLower = opt.toLowerCase();
+          if (category === "super" && optLower.indexOf("super") !== -1) return opt;
+          if (category === "semi" && optLower.indexOf("semi") !== -1) return opt;
+          if (category === "normal" && (optLower.indexOf("tak") !== -1 || optLower.indexOf("tidak") !== -1 || optLower.indexOf("not") !== -1 || optLower.indexOf("normal") !== -1)) return opt;
+          if (category === "urgent" && optLower.indexOf("urgent") !== -1 && optLower.indexOf("super") === -1 && optLower.indexOf("semi") === -1 && optLower.indexOf("tak") === -1 && optLower.indexOf("tidak") === -1 && optLower.indexOf("not") === -1) return opt;
+        }
+      }
+    }
+  } catch (err) {}
+
+  return defaults[category];
+}
+
 function findRowByOrderId(sheet, orderId, optionalContent) {
   var lastRow = sheet.getLastRow();
   if (lastRow < 2) return null;
@@ -783,30 +840,46 @@ function findRowByOrderId(sheet, orderId, optionalContent) {
     };
     var normContact = function(val) {
       var contact = String(val || "").trim();
+      if (!contact || /^[-–—]+$|^(n\/?a|none|tiada|nil|null)$/i.test(contact)) return "";
       if (/[@a-zA-Z]/.test(contact)) return contact.toLowerCase();
-      return contact.replace(/[^0-9]/g, "");
+      var digits = contact.replace(/[^0-9]/g, "");
+      if (digits.indexOf("0060") === 0) return "0" + digits.slice(4);
+      if (digits.indexOf("60") === 0 && digits.length >= 10) return "0" + digits.slice(2);
+      return digits;
     };
-    var normDueVal = function(val) {
+    var normDueDay = function(val) {
       if (Object.prototype.toString.call(val) === "[object Date]") {
         return formatDateValue(val);
       }
-      return String(val || "").trim().toLowerCase();
+      var s = String(val || "").trim();
+      var ymd = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (ymd) {
+        return ymd[1] + "-" + ("0" + ymd[2]).slice(-2) + "-" + ("0" + ymd[3]).slice(-2);
+      }
+      var dmy = s.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+      if (dmy) {
+        return dmy[3] + "-" + ("0" + dmy[2]).slice(-2) + "-" + ("0" + dmy[1]).slice(-2);
+      }
+      return s.toLowerCase();
     };
 
     var optName = normText(optionalContent.name);
     var optPhone = normContact(optionalContent.phone || "");
-    var optDue = normDueVal(optionalContent.due || "");
+    var optDue = normDueDay(optionalContent.due || "");
+    var optOrder = normText(optionalContent.order || "");
 
     for (var k = 0; k < values.length; k++) {
       var r = values[k];
       var rName = normText(r[1]);
       var rPhone = normContact(r[2]);
-      var rDue = normDueVal(r[8]);
+      var rOrder = normText(r[3]);
+      var rDue = normDueDay(r[8]);
 
       var phoneMatches = !optPhone || !rPhone || rPhone === optPhone || (rPhone.length >= 7 && optPhone.length >= 7 && rPhone.slice(-7) === optPhone.slice(-7));
       var dueMatches = !optDue || !rDue || rDue === optDue;
+      var orderMatches = !optOrder || !rOrder || rOrder === optOrder;
 
-      if (rName === optName && phoneMatches && dueMatches) {
+      if (rName === optName && phoneMatches && dueMatches && orderMatches) {
         return k + 2;
       }
     }
@@ -843,15 +916,28 @@ function findRowByFallbackKey(sheet, name, phone, due, orderType) {
 
   var normPhone = function(val) {
     var contact = String(val || "").trim();
-    if (/[@\p{L}]/u.test(contact)) return contact.toLowerCase();
-    return contact.replace(/[^0-9]/g, "");
+    if (!contact || /^[-–—]+$|^(n\/?a|none|tiada|nil|null)$/i.test(contact)) return "";
+    if (/[@a-zA-Z]/.test(contact)) return contact.toLowerCase();
+    var digits = contact.replace(/[^0-9]/g, "");
+    if (digits.indexOf("0060") === 0) return "0" + digits.slice(4);
+    if (digits.indexOf("60") === 0 && digits.length >= 10) return "0" + digits.slice(2);
+    return digits;
   };
 
   var normDue = function(val) {
     if (Object.prototype.toString.call(val) === "[object Date]") {
       return formatDateValue(val);
     }
-    return String(val || "").trim().toLowerCase();
+    var s = String(val || "").trim();
+    var ymd = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (ymd) {
+      return ymd[1] + "-" + ("0" + ymd[2]).slice(-2) + "-" + ("0" + ymd[3]).slice(-2);
+    }
+    var dmy = s.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if (dmy) {
+      return dmy[3] + "-" + ("0" + dmy[2]).slice(-2) + "-" + ("0" + dmy[1]).slice(-2);
+    }
+    return s.toLowerCase();
   };
 
   var targetName = norm(name);
@@ -866,11 +952,13 @@ function findRowByFallbackKey(sheet, name, phone, due, orderType) {
     var rowOrder = norm(r[3]);
     var rowDue = normDue(r[8]);
 
-    var orderMatches = !targetOrder || rowOrder === targetOrder;
+    var phoneMatches = !targetPhone || !rowPhone || rowPhone === targetPhone || (rowPhone.length >= 7 && targetPhone.length >= 7 && rowPhone.slice(-7) === targetPhone.slice(-7));
+    var dueMatches = !targetDue || !rowDue || rowDue === targetDue;
+    var orderMatches = !targetOrder || !rowOrder || rowOrder === targetOrder;
 
-    if (rowName === targetName && 
-        rowPhone === targetPhone && 
-        rowDue === targetDue && 
+    if (rowName === targetName &&
+        phoneMatches &&
+        dueMatches &&
         orderMatches) {
       return i + 2;
     }
@@ -1010,6 +1098,7 @@ function searchDatabase(e) {
     if (!cleanQuery) {
       return jsonResponse("success", "Empty query", { orders: [] });
     }
+    var cleanQueryNoAt = cleanQuery.replace(/^@+/, "").trim();
 
     var ss = SpreadsheetApp.openById(sheetCheck.spreadsheetId);
     var sheets = ss.getSheets();
@@ -1027,9 +1116,16 @@ function searchDatabase(e) {
         var nameVal = String(rowData[1] || "").toLowerCase();
         var phoneVal = String(rowData[2] || "").toLowerCase();
         var orderIdVal = String(rowData[10] || "").toLowerCase();
+        var usernameMatch =
+          cleanQueryNoAt &&
+          (
+            (cleanQuery.indexOf("@") === 0 && phoneVal.indexOf(cleanQueryNoAt) !== -1) ||
+            phoneVal.replace(/^@+/, "").indexOf(cleanQueryNoAt) !== -1
+          );
 
         if (nameVal.indexOf(cleanQuery) !== -1 ||
             phoneVal.indexOf(cleanQuery) !== -1 ||
+            usernameMatch ||
             orderIdVal.indexOf(cleanQuery) !== -1) {
           
           var bayaranVal = rowData[11] !== undefined && rowData[11] !== null ? rowData[11] : "";

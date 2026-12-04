@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { RefreshCcw, Save, Check, ExternalLink, LogOut, AlertCircle, ChevronDown, History, Trash2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useAppContext } from '../AppContext';
-import { formatPhoneUniversal, parseDateStringToTimestamp, normalizeUrgencyForSheet, deduplicateHistoryList, isTemporaryOrderId, normalizeNameStr, normalizePhoneDigits } from '../utils';
+import { autoPrefixUsernameAt, formatPhoneUniversal, parseDateStringToTimestamp, normalizeUrgencyForSheet, deduplicateHistoryList, isTemporaryOrderId, normalizeNameStr, normalizePhoneDigits, parsePhoneAndUsername } from '../utils';
 import { getActiveScriptUrl, resolveSpreadsheetIdForYear, isValidAppsScriptUrl, postToGoogleScript, deleteSavedOrderFromCloud } from '../utils/cloudConfig';
 import { Toast } from '../components/Toast';
 import { SetupHelper } from '../components/SetupHelper';
@@ -11,9 +12,8 @@ import { safeGetLocalStorageJSON, safeSetLocalStorageJSON, safeRemoveLocalStorag
 import { generateOrderId, getSuggestedOrderDue } from '../utils/orderSubmission';
 
 export function CustomerInfoView() {
-  const { appLanguage, state, setState, goHome, viewStack, updateOrderHistoryState, updateSpecificHistoryItem, addToOfflineQueue, saveAsDraft: contextSaveAsDraft, deleteDraft, history, setHistory, resetOrderForm, deleteOrderFromHistory } = useAppContext();
+  const { appLanguage, state, setState, goHome, viewStack, updateOrderHistoryState, updateSpecificHistoryItem, addToOfflineQueue, saveAsDraft: contextSaveAsDraft, deleteDraft, drafts, history, setHistory, resetOrderForm, deleteOrderFromHistory, deletedOrderIds } = useAppContext();
   const isActive = viewStack[viewStack.length - 1] === 'customer-info';
-  const savedOrder = state.historyId && history.find(item => item.id === state.historyId && !item.state?.isDeleted);
 
   const computeInitialValues = useCallback(() => {
 
@@ -187,15 +187,27 @@ export function CustomerInfoView() {
   const [showToast, setShowToast] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
   const [showRepeatHistory, setShowRepeatHistory] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteModalError, setDeleteModalError] = useState('');
 
   const matchingPastOrders = React.useMemo(() => {
     if (!history || !Array.isArray(history)) return [];
     const cleanPhone = normalizePhoneDigits(phone);
     const cleanName = normalizeNameStr(name);
     if (!cleanPhone && !cleanName) return [];
+    const deletedSet = new Set(deletedOrderIds);
+    const currentOrderId = String(orderId || state.orderId || '').trim();
 
     return history.filter(item => {
+      if (item.state?.isDeleted) return false;
+      const itemIds = [item.id, item.state?.orderId, item.state?.historyId, ...(item.state?.previousOrderIds || [])]
+        .map(v => String(v || '').trim())
+        .filter(Boolean);
+      if (itemIds.some(id => deletedSet.has(id))) return false;
       if (state.historyId && item.id === state.historyId) return false;
+      if (currentOrderId && itemIds.includes(currentOrderId)) return false;
+
       const hPhone = normalizePhoneDigits(item.state?.customerPhone || item.state?.phone);
       const hName = normalizeNameStr(item.state?.customerName || item.state?.name);
 
@@ -204,7 +216,7 @@ export function CustomerInfoView() {
 
       return phoneMatch || nameMatch;
     });
-  }, [history, phone, name, state.historyId]);
+  }, [history, deletedOrderIds, phone, name, state.historyId, state.orderId, orderId]);
   
   // Form session recovery state
   const [showResumeBanner, setShowResumeBanner] = useState(false);
@@ -264,6 +276,9 @@ export function CustomerInfoView() {
     isInitializingRef.current = true;
     setSaved(false);
     setIsSaving(false);
+    setIsDeleting(false);
+    setShowDeleteConfirm(false);
+    setDeleteModalError('');
     setErrorMsg('');
     setHasSubmittedAttempt(false);
     setShowResumeBanner(false);
@@ -437,25 +452,145 @@ export function CustomerInfoView() {
     setDueTimestamp(suggested.timestamp);
   };
 
+  const activeOrderId = String(orderId || state.orderId || '').trim();
+  const savedOrder = history.find((item) => {
+    if (item.state?.isDeleted) return false;
+    const itemId = String(item.id || '').trim();
+    const itemOrderId = String(item.state?.orderId || '').trim();
+    const prevIds = Array.isArray(item.state?.previousOrderIds) ? item.state.previousOrderIds : [];
+    if (state.historyId && itemId === String(state.historyId).trim()) return true;
+    if (activeOrderId && (itemId === activeOrderId || itemOrderId === activeOrderId || prevIds.includes(activeOrderId))) return true;
+    return false;
+  });
+  const savedDraft = drafts.find((d) => {
+    if (state.historyId && d.id === state.historyId) return true;
+    if (activeOrderId && String(d.data?.orderId || '').trim() === activeOrderId) return true;
+    return false;
+  });
+  const deleteCustomerName = String(savedOrder?.state?.customerName || state.customerName || name || '').trim();
+  const deleteCustomerPhone = String(savedOrder?.state?.customerPhone ?? state.customerPhone ?? phone ?? '').trim();
+  const deleteCustomerDue = String(
+    savedOrder?.state?.customerDue ?? (state.isEditMode ? (state.customerDue ?? '') : due) ?? ''
+  ).trim();
+  const deleteCustomerOrder = String(savedOrder?.state?.customerOrder || state.customerOrder || order || '').trim();
+  const { date: parsedDueDate } = parseDateStringToTimestamp(deleteCustomerDue || due, 0);
+  const fallbackYear = parsedDueDate ? String(parsedDueDate.getFullYear()) : '';
+  const resolvedDeleteSpreadsheetId =
+    savedOrder?.state?.spreadsheetId ||
+    state.spreadsheetId ||
+    spreadsheetId ||
+    (fallbackYear ? resolveSpreadsheetIdForYear(fallbackYear, '') : '');
+  const resolvedDeleteScriptUrl =
+    savedOrder?.state?.scriptUrl ||
+    state.scriptUrl ||
+    getActiveScriptUrl(resolvedDeleteSpreadsheetId);
+  const storedOrderId = String(savedOrder?.state?.orderId || state.orderId || '').trim();
+  const syncFallbackKey = deleteCustomerName
+    ? `SYNC-${deleteCustomerName}-${deleteCustomerPhone}-${deleteCustomerDue}`
+        .replace(/\s+/g, '-')
+        .replace(/[^a-zA-Z0-9-]/g, '')
+    : '';
+  const deleteTargetId = String(
+    storedOrderId || savedOrder?.id || state.historyId || syncFallbackKey || activeOrderId || ''
+  ).trim();
+  const hasCloudRecord = Boolean(
+    ((savedOrder && savedOrder.state?.syncStatus !== 'saved_locally') ||
+      (!savedDraft && state.isEditMode)) &&
+      resolvedDeleteSpreadsheetId &&
+      isValidAppsScriptUrl(resolvedDeleteScriptUrl) &&
+      (Boolean(deleteTargetId) || Boolean(deleteCustomerName))
+  );
+  const isEditingExistingOrder = Boolean(savedOrder || savedDraft || state.historyId || activeOrderId);
+  const canDeleteOrder = Boolean(
+    savedOrder ||
+      savedDraft ||
+      state.isEditMode ||
+      activeOrderId ||
+      name.trim() ||
+      phone.trim() ||
+      info.trim() ||
+      link.trim() ||
+      price.trim()
+  );
+
+  const openDeleteConfirm = () => {
+    setDeleteModalError('');
+    setShowDeleteConfirm(true);
+  };
+
   const deleteOrderLabel = appLanguage === 'ms' ? 'Padam Tempahan' : 'Delete Order';
-  const handleDeleteOrder = async () => {
-    if (!savedOrder || isSaving) return;
-    const message = appLanguage === 'ms'
-      ? 'Padam tempahan ini? Rekod Google Sheet juga akan dipadamkan semasa penyelarasan.'
-      : 'Delete this order? Its Google Sheet record will also be removed when it syncs.';
-    if (!window.confirm(message)) return;
+  const handleDeleteOrder = async (skipCloud = false) => {
+    if (!canDeleteOrder || isSaving || isDeleting) return;
 
     isSubmittedRef.current = true;
-    setIsSaving(true);
+    setIsDeleting(true);
+    setErrorMsg('');
+    setDeleteModalError('');
     try {
-      await deleteSavedOrderFromCloud(savedOrder, state.spreadsheetId);
-      deleteOrderFromHistory(savedOrder.id);
+      if (!skipCloud && hasCloudRecord) {
+        const cloudTarget = {
+          id: savedOrder?.id || state.historyId || deleteTargetId,
+          state: {
+            ...(savedOrder?.state || {}),
+            orderId: storedOrderId || syncFallbackKey || deleteTargetId,
+            historyId: savedOrder?.state?.historyId || state.historyId,
+            previousOrderIds: savedOrder?.state?.previousOrderIds || state.previousOrderIds,
+            spreadsheetId: resolvedDeleteSpreadsheetId,
+            scriptUrl: resolvedDeleteScriptUrl,
+            customerName: deleteCustomerName,
+            customerPhone: deleteCustomerPhone,
+            customerDue: deleteCustomerDue,
+            customerOrder: deleteCustomerOrder,
+          },
+        };
+        await deleteSavedOrderFromCloud(cloudTarget, resolvedDeleteSpreadsheetId);
+      }
+
+      const parsedContact = parsePhoneAndUsername(deleteCustomerPhone);
+      const sigPhone = parsedContact.phone
+        ? normalizePhoneDigits(parsedContact.phone)
+        : parsedContact.username.toLowerCase();
+      const sigName = deleteCustomerName.toLowerCase().replace(/\s+/g, ' ');
+      const sigType = deleteCustomerOrder.toLowerCase();
+      const sigDue = deleteCustomerDue.toLowerCase();
+      const signatureKey =
+        sigName || sigPhone ? `sig:${[sigPhone, sigName, sigType, sigDue].join('|')}` : '';
+
+      const extraBlacklist = [
+        deleteTargetId,
+        storedOrderId,
+        activeOrderId,
+        state.historyId,
+        syncFallbackKey,
+        signatureKey,
+      ].filter(Boolean) as string[];
+
+      if (savedOrder) {
+        deleteOrderFromHistory(savedOrder.id, extraBlacklist);
+      } else if (state.isEditMode || extraBlacklist.length > 0) {
+        deleteOrderFromHistory(deleteTargetId, extraBlacklist);
+      }
+
+      if (savedDraft) {
+        deleteDraft(savedDraft.id);
+      }
+      if (state.historyId) {
+        deleteDraft(state.historyId);
+      }
+
+      safeRemoveLocalStorage('customer_form_progress');
+      setShowDeleteConfirm(false);
+      clearAllFields();
       goHome();
     } catch (error) {
       isSubmittedRef.current = false;
-      setErrorMsg(error instanceof Error ? error.message : (appLanguage === 'ms' ? 'Tempahan tidak dapat dipadamkan.' : 'The order could not be deleted.'));
+      setDeleteModalError(
+        error instanceof Error
+          ? error.message
+          : (appLanguage === 'ms' ? 'Tempahan tidak dapat dipadamkan.' : 'The order could not be deleted.')
+      );
     } finally {
-      setIsSaving(false);
+      setIsDeleting(false);
     }
   };
 
@@ -939,22 +1074,41 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
   return (
     <div className="flex flex-col p-4 sm:p-5 pb-[calc(env(safe-area-inset-bottom)+6.5rem)]">
       <div className="mb-4">
-        <div className="flex items-center justify-between mb-1.5">
+        <div className="flex items-center justify-between mb-1.5 gap-2">
           <h2 className="text-xl font-black text-text tracking-tighter">
             {appLanguage === 'ms' ? 'Maklumat Pelanggan' : 'Customer Info'}
           </h2>
-          {savedOrder && (
-            <button
-              type="button"
-              onClick={handleDeleteOrder}
-              disabled={isSaving}
-              aria-label={deleteOrderLabel}
-              title={deleteOrderLabel}
-              className="rounded-full p-2.5 text-red-600 hover:bg-red-50 disabled:opacity-50"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isEditingExistingOrder && (
+              <button
+                type="button"
+                onClick={handleSaveInfo}
+                disabled={isSaving || isDeleting}
+                aria-label={appLanguage === 'ms' ? 'Simpan' : 'Save'}
+                title={appLanguage === 'ms' ? 'Simpan perubahan' : 'Save changes'}
+                className="inline-flex items-center gap-1.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 text-xs font-bold shadow-sm disabled:opacity-60 active:scale-95 transition-all cursor-pointer"
+              >
+                {isSaving ? (
+                  <RefreshCcw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                <span>{appLanguage === 'ms' ? 'Simpan' : 'Save'}</span>
+              </button>
+            )}
+            {canDeleteOrder && (
+              <button
+                type="button"
+                onClick={openDeleteConfirm}
+                disabled={isSaving || isDeleting}
+                aria-label={deleteOrderLabel}
+                title={deleteOrderLabel}
+                className="rounded-full p-2.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50 active:scale-95 transition-all cursor-pointer"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
         <p className="text-subtext text-xs">
           {appLanguage === 'ms' 
@@ -1036,8 +1190,8 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
           <input 
             type="text" 
             value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            onBlur={() => setPhone(phone.trim().startsWith('@') ? phone.trim() : formatPhoneUniversal(phone))}
+            onChange={(e) => setPhone(autoPrefixUsernameAt(e.target.value))}
+            onBlur={() => setPhone(formatPhoneUniversal(phone))}
             placeholder={appLanguage === 'ms' ? '01X-XXX XXXX atau @username' : '01X-XXX XXXX or @username'}
             autoCapitalize="none"
             autoCorrect="off"
@@ -1308,7 +1462,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
                   )} 
                 >
                   <option value="" disabled>{appLanguage === 'ms' ? 'Pilih tahap urgensi' : 'Select an urgency level'}</option>
-                  <option className="text-text font-normal bg-surface" value="Tidak Urgent">{appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent'}</option>
+                  <option className="text-text font-normal bg-surface" value="Tak Urgent">{appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent'}</option>
                   <option className="text-text font-normal bg-surface" value="Semi Urgent">Semi Urgent</option>
                   <option className="text-text font-normal bg-surface" value="Urgent">Urgent</option>
                   <option className="text-text font-normal bg-surface" value="Super Urgent">Super Urgent</option>
@@ -1466,7 +1620,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
 
           <button
             onClick={handleSaveInfo}
-            disabled={isSaving}
+            disabled={isSaving || isDeleting}
             className="w-full h-[58px] bg-blue-600 hover:bg-blue-700 text-white font-black text-base sm:text-base rounded-2xl flex items-center justify-center space-x-2 active:scale-[0.98] transition-all disabled:opacity-70 shadow-md shadow-blue-500/10"
           >
             {isSaving ? (
@@ -1478,8 +1632,90 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
               </>
             )}
           </button>
+
+          {canDeleteOrder && (
+            <button
+              type="button"
+              onClick={openDeleteConfirm}
+              disabled={isSaving || isDeleting}
+              className="w-full h-[46px] bg-red-50/70 dark:bg-red-950/20 text-red-600 dark:text-red-400 border border-red-200/70 dark:border-red-900/40 font-bold text-sm rounded-2xl flex items-center justify-center space-x-2 active:scale-[0.98] transition-all hover:bg-red-100/80 dark:hover:bg-red-950/40 disabled:opacity-60"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>{deleteOrderLabel}</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {showDeleteConfirm && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 z-[1000] bg-black/45 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
+          onClick={() => !isDeleting && setShowDeleteConfirm(false)}
+        >
+          <div
+            className="bg-surface border border-gray-100 dark:border-zinc-800 rounded-3xl p-5 max-w-sm w-full shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-red-100 dark:bg-red-950/40 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-black text-text tracking-tight">
+                  {appLanguage === 'ms' ? 'Padam Tempahan?' : 'Delete Order?'}
+                </h3>
+                <p className="text-xs text-subtext leading-relaxed">
+                  {hasCloudRecord
+                    ? (appLanguage === 'ms'
+                        ? 'Adakah anda pasti mahu memadam tempahan ini? Rekod Google Sheet juga akan dipadamkan.'
+                        : 'Are you sure you want to delete this order? Its Google Sheet record will also be removed.')
+                    : (appLanguage === 'ms'
+                        ? 'Adakah anda pasti mahu memadam tempahan ini daripada borang?'
+                        : 'Are you sure you want to delete this order from the form?')}
+                </p>
+              </div>
+            </div>
+            {deleteModalError && (
+              <div className="p-3 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 rounded-xl text-xs font-medium border border-red-200/70 dark:border-red-900/40 space-y-2">
+                <p>{deleteModalError}</p>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteOrder(true)}
+                  disabled={isDeleting}
+                  className="w-full h-9 rounded-lg bg-white dark:bg-zinc-900 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400 font-bold text-xs hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors disabled:opacity-50"
+                >
+                  {appLanguage === 'ms' ? 'Padam Dari App Sahaja' : 'Delete From App Only'}
+                </button>
+              </div>
+            )}
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                disabled={isDeleting}
+                className="flex-1 h-11 rounded-xl bg-gray-100 dark:bg-zinc-800 text-text font-bold text-xs hover:bg-gray-200 dark:hover:bg-zinc-700 transition-colors disabled:opacity-50"
+              >
+                {appLanguage === 'ms' ? 'Batal' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteOrder(false)}
+                disabled={isDeleting}
+                className="flex-1 h-11 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                {isDeleting ? (
+                  <RefreshCcw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>{appLanguage === 'ms' ? 'Ya, Padam' : 'Yes, Delete'}</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
       <Toast show={showToast} message={toastMsg} />
       {showSetup && <SetupHelper onClose={() => setShowSetup(false)} appLanguage={appLanguage} />}
     </div>

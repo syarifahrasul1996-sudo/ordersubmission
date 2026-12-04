@@ -7,12 +7,43 @@ import { cn } from '../cn';
 import { getCurrentFirebaseUser, signInWithFirebaseGoogle, signOutFirebase, subscribeToFirebaseAuth } from '../firebaseClient';
 
 function contactIssue(value: unknown): 'missing' | 'number' | null {
-  const contact = parsePhoneAndUsername(value);
-  if (!contact.phone) return contact.username ? null : 'missing';
+  const raw = String(value ?? '').trim();
+  const contact = parsePhoneAndUsername(raw);
+  if (!contact.phone) {
+    if (!raw || contact.isPlaceholder || !contact.username) return 'missing';
+
+    // Catch short/incomplete phone numbers (< 8 digits) paired with usernames or prefixes
+    // e.g. "@user (012345)", "012345 (@user)", "@user - 0123456", "012345 / ali", "tel 012345"
+    const strippedHandle = raw
+      .replace(/@[^\s()/,|\\-]+/g, ' ')
+      .replace(/\b(?:tel|no|phone|ws|wasap|whatsapp|hp)\b[:.\s-]*/gi, ' ')
+      .trim();
+    const candidateDigits = strippedHandle.replace(/\D/g, '');
+    if (
+      candidateDigits.length > 0 &&
+      candidateDigits.length < 8 &&
+      /^[+\d\s().\-/,|]+$/.test(strippedHandle)
+    ) {
+      return 'number';
+    }
+
+    const parts = raw.split(/\s*(?:[/,|()]|\s+-\s+|\s+)\s*/).filter(Boolean);
+    if (parts.length > 1) {
+      const hasShortPhonePart = parts.some(p => {
+        if (!/^[+\d.\-]+$/.test(p)) return false;
+        const len = p.replace(/\D/g, '').length;
+        return len >= 4 && len < 8;
+      });
+      if (hasShortPhonePart) return 'number';
+    }
+    return null;
+  }
 
   const digits = contact.phone.replace(/\D/g, '');
   if (!/^[+\d\s().-]+$/.test(contact.phone) || digits.length < 8 ||
       digits.length > 15 || /^(\d)\1+$/.test(digits)) return 'number';
+
+  if (digits.startsWith('60') && digits.slice(2).length < 8) return 'number';
 
   const mobile = digits.match(/^(?:60|0)(1\d+)$/)?.[1];
   if (mobile && (mobile.length < 9 || mobile.length > 10)) return 'number';

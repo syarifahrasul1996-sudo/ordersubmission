@@ -13,9 +13,31 @@ export function getPhoneSearchDigits(value: unknown): string {
 }
 
 export function matchesPhoneSearch(contact: unknown, query: string): boolean {
-  if (String(contact ?? '').toLowerCase().includes(query.toLowerCase())) return true;
-  const queryDigits = getPhoneSearchDigits(query);
+  const rawContact = String(contact ?? '').trim();
+  const cleanQuery = String(query ?? '').trim().toLowerCase();
+  if (!rawContact || !cleanQuery) return false;
+
+  if (rawContact.toLowerCase().includes(cleanQuery)) return true;
+
+  const queryUsername = cleanQuery.replace(/^@+/, '').trim();
+  if (queryUsername) {
+    const { username } = parsePhoneAndUsername(rawContact);
+    const normalizedUsername = username.replace(/^@+/, '').toLowerCase().trim();
+    if (normalizedUsername && normalizedUsername.includes(queryUsername)) {
+      return true;
+    }
+    if (
+      cleanQuery.startsWith('@') &&
+      /\p{L}|@/u.test(rawContact) &&
+      rawContact.toLowerCase().includes(queryUsername)
+    ) {
+      return true;
+    }
+  }
+
+  const queryDigits = getPhoneSearchDigits(cleanQuery);
   if (!queryDigits) return false;
-  const { phone } = parsePhoneAndUsername(contact);
+  const { phone } = parsePhoneAndUsername(rawContact);
   return getPhoneSearchDigits(phone).includes(queryDigits);
 }
+

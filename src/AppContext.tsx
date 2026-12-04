@@ -44,7 +44,7 @@ interface AppContextType {
   saveOrderToHistory: (messages: string[]) => void;
   updateOrderHistoryState: (updates: Partial<AppState>) => void;
   updateSpecificHistoryItem: (id: string, updates: Partial<AppState>) => void;
-  deleteOrderFromHistory: (id: string) => void;
+  deleteOrderFromHistory: (id: string, extraBlacklistIds?: string[]) => void;
   restoreOrderFromHistory: (id: string) => void;
   permanentlyDeleteOrderFromHistory: (id: string) => void;
   clearHistory: () => void;
@@ -1242,7 +1242,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        let result = await postToGoogleScript(item.webhookUrl, item.payload);
+        let payloadToSend = item.payload;
+        if (
+          payloadToSend?.action === 'update_order' &&
+          Array.isArray(payloadToSend?.rowData) &&
+          payloadToSend.rowData.length > 7
+        ) {
+          const nextRowData = [...payloadToSend.rowData];
+          nextRowData[7] = normalizeUrgencyForSheet(nextRowData[7]);
+          payloadToSend = { ...payloadToSend, rowData: nextRowData };
+        }
+        let result = await postToGoogleScript(item.webhookUrl, payloadToSend);
         if (result?.status === 'success' && item.payload?.action === 'update_delivered' && result?.updated === false && item.payload?.oldOrderId) {
           result = await postToGoogleScript(item.webhookUrl, {
             ...item.payload,
@@ -1469,12 +1479,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  const deleteOrderFromHistory = (id: string) => {
+  const deleteOrderFromHistory = (id: string, extraBlacklistIds: string[] = []) => {
     const target = String(id || '').trim();
-    if (!target) return;
-    const itemToDelete = history.find(h => h.id === target) || history.find(h => matchesTargetId(h, target));
+    const cleanedExtras = extraBlacklistIds.map(value => String(value || '').trim()).filter(Boolean);
+    if (!target && cleanedExtras.length === 0) return;
+    const itemToDelete = target
+      ? (history.find(h => h.id === target) || history.find(h => matchesTargetId(h, target)))
+      : undefined;
     const idsToBlacklist = [
       target,
+      ...cleanedExtras,
       itemToDelete?.id,
       itemToDelete?.state?.orderId,
       itemToDelete?.state?.historyId,

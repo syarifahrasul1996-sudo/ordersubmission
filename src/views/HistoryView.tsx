@@ -631,7 +631,7 @@ export function HistoryView() {
         message: appLanguage === 'ms'
           ? `Order${custName} dah selamat sampai kat customer? Nak mark sebagai dah settle?`
           : `Did order${custName} safely reach the customer? Mark as all done?`,
-        confirmText: appLanguage === 'ms' ? 'Tandakan Sudah Hantar' : 'Mark as Sent',
+        confirmText: appLanguage === 'ms' ? 'Dah Hantar' : 'Mark as Sent',
         cancelText: appLanguage === 'ms' ? 'Belum Lagi' : 'Not Yet',
         isDestructive: false,
         onConfirm: async () => {
@@ -1108,6 +1108,9 @@ export function HistoryView() {
     if (!q) return;
     const phoneSearch = !!getPhoneSearchDigits(q);
     const lowerQuery = q.toLowerCase();
+    const cleanUsernameQuery = q.replace(/^@+/, '').trim();
+    const isAtUsernameSearch = !phoneSearch && q.startsWith('@') && cleanUsernameQuery.length > 0;
+    const remoteQuery = isAtUsernameSearch ? cleanUsernameQuery : q;
 
     setIsSearching(true);
     setSearchError('');
@@ -1126,7 +1129,7 @@ export function HistoryView() {
 
               url.searchParams.append('action', phoneSearch ? 'get_dashboard_orders' : 'search_database');
               url.searchParams.append('spreadsheetId', sId);
-              if (!phoneSearch) url.searchParams.append('query', q);
+              if (!phoneSearch) url.searchParams.append('query', remoteQuery);
 
               const data = await smartFetchGoogleScript(url);
 
@@ -1135,6 +1138,11 @@ export function HistoryView() {
                   ? data.orders.filter((order: any) =>
                       matchesPhoneSearch(order.phone, q) ||
                       String(order.name || '').toLowerCase().includes(lowerQuery) ||
+                      String(order.orderId || '').toLowerCase().includes(lowerQuery)
+                    )
+                  : isAtUsernameSearch
+                  ? data.orders.filter((order: any) =>
+                      matchesPhoneSearch(order.phone, q) ||
                       String(order.orderId || '').toLowerCase().includes(lowerQuery)
                     )
                   : data.orders;
@@ -1448,7 +1456,7 @@ export function HistoryView() {
                   }
                 }
               }}
-              placeholder={appLanguage === 'ms' ? 'Cari nama, Order ID, atau no. telefon...' : 'Search name, Order ID, or phone...'}
+              placeholder={appLanguage === 'ms' ? 'Cari nama, Order ID, no. telefon, atau username...' : 'Search name, Order ID, phone, or username...'}
               className="w-full h-11 bg-gray-100/80 dark:bg-zinc-900/50 rounded-xl pl-10 pr-10 font-bold text-text border border-transparent outline-none focus:bg-white dark:focus:bg-zinc-900 focus:border-primary/50 focus:ring-2 ring-primary/10 transition-all text-[11px] sm:text-xs placeholder:text-gray-400 placeholder:font-medium"
             />
             <Search className="w-4 h-4 text-subtext/75 absolute left-3.5 top-3.5" />

@@ -41,18 +41,18 @@ export function stripEmojis(str: string): string {
 
 /**
  * Ensures urgency strictly matches Google Sheets Column H data validation dropdown:
- * 'Tidak Urgent' | 'Semi Urgent' | 'Urgent' | 'Super Urgent'
+ * 'Tak Urgent' | 'Semi Urgent' | 'Urgent' | 'Super Urgent'
  */
 export function normalizeUrgencyForSheet(val?: string | null): string {
-  if (!val) return 'Tidak Urgent';
+  if (!val) return 'Tak Urgent';
   const lower = String(val).toLowerCase().trim();
   if (lower.includes('super')) return 'Super Urgent';
   if (lower.includes('semi')) return 'Semi Urgent';
   if (lower.includes('tidak') || lower.includes('tak') || lower.includes('not') || lower.includes('normal') || lower.includes('standard')) {
-    return 'Tidak Urgent';
+    return 'Tak Urgent';
   }
   if (lower.includes('urgent')) return 'Urgent';
-  return 'Tidak Urgent';
+  return 'Tak Urgent';
 }
 
 export function generateMessages(state: any, dl: { formatted: string, total: number }, appLanguage: string) {
@@ -192,7 +192,7 @@ export function parsePhoneAndUsername(input?: any): ParsedPhoneAndUsername {
     }
 
     // Check if combined with phone via delimiter, e.g. '@user123 / 018-9864891' or '@user123 - 0189864891'
-    const delimMatch = clean.match(/^(@[^\s()/,\\-]+)\s*[/,|\\]\s*(.+)$/);
+    const delimMatch = clean.match(/^(@[^\s()/,\\-]+)\s*(?:[/,|\\]|\s+-\s+)\s*(.+)$/);
     if (delimMatch) {
       const u = delimMatch[1].trim();
       const p = delimMatch[2].trim();
@@ -441,6 +441,51 @@ export function formatPhoneUniversal(phone?: any): string {
   }
 
   return String(phone).trim();
+}
+
+export function autoPrefixUsernameAt(input: string): string {
+  if (!input) return input;
+  const trimmed = input.trim();
+  if (!trimmed) return input;
+
+  // Keep existing @ handles and pasted WhatsApp links untouched
+  if (
+    trimmed.startsWith('@') ||
+    /^(?:https?:\/\/|wa\.me\/|whatsapp\.com\/)/i.test(trimmed)
+  ) {
+    return input;
+  }
+
+  // If input starts with a phone number followed by a username (e.g. "0123456789 ali" or "012-3456789 (ali)"),
+  // add @ in front of the username segment rather than in front of the phone digits.
+  const combinedPatterns: RegExp[] = [
+    /^(\s*\+?\d[\d\s().-]{5,}\d\s*\()([^)]+)(\)\s*)$/,
+    /^(\s*\+?\d[\d\s().-]{5,}\d\s*[/,|]\s*)(.+)$/,
+    /^(\s*\+?\d[\d\s().-]{5,}\d\s+-\s+)(.+)$/,
+    /^(\s*\+?\d[\d\s().-]{5,}\d\s+)(.+)$/,
+  ];
+
+  for (const pattern of combinedPatterns) {
+    const match = input.match(pattern);
+    if (match) {
+      const prefix = match[1];
+      const handle = match[2];
+      const suffix = match[3] || '';
+      if (/\p{L}/u.test(handle) && !handle.trimStart().startsWith('@')) {
+        const leadingWs = handle.match(/^\s*/)?.[0] || '';
+        return `${prefix}${leadingWs}@${handle.trimStart()}${suffix}`;
+      }
+      return input;
+    }
+  }
+
+  // Standalone username: if it contains even 1 letter, automatically add @ in front.
+  if (/\p{L}/u.test(trimmed)) {
+    const leadingWs = input.match(/^\s*/)?.[0] || '';
+    return `${leadingWs}@${input.trimStart()}`;
+  }
+
+  return input;
 }
 
 /**

@@ -14,6 +14,18 @@ export function OutputView({ onCopy }: { onCopy: (msg: string) => Promise<boolea
     setCopyFailed(!(await onCopy(message)));
   };
 
+  const handleCopyMainMessage = async (msg: string) => {
+    const currentNow = Date.now();
+    const updatedState = { ...state, timestamp: currentNow };
+    setState(updatedState);
+    const newDlInfo = calculateDeadline(updatedState, appLanguage);
+    const newMessages = generateMessages(updatedState, newDlInfo, appLanguage);
+    setGeneratedMessages(newMessages);
+
+    const textToCopy = newMessages[0] || msg;
+    setCopyFailed(!(await onCopy(textToCopy)));
+  };
+
   const handleReset = () => {
     setConfirmAction({
       title: appLanguage === 'ms' ? 'Padam Data Semasa?' : 'Delete Current Data?',
@@ -25,31 +37,6 @@ export function OutputView({ onCopy }: { onCopy: (msg: string) => Promise<boolea
         setConfirmAction(null);
       }
     });
-  };
-
-  const handleCopyAndOpenWhatsApp = (msg: string) => {
-    const currentNow = Date.now();
-    const updatedState = { ...state, timestamp: currentNow };
-    setState(updatedState);
-    const newDlInfo = calculateDeadline(updatedState, appLanguage);
-    const newMessages = generateMessages(updatedState, newDlInfo, appLanguage);
-    setGeneratedMessages(newMessages);
-
-    const textToCopy = newMessages[0] || msg;
-    onCopy(textToCopy);
-
-    const phone = state.customerPhone || state.phone || '';
-    const encoded = encodeURIComponent(textToCopy);
-    let waUrl = `https://api.whatsapp.com/send?text=${encoded}`;
-    if (phone) {
-      let digits = phone.replace(/\D/g, '');
-      if (digits.startsWith('0')) digits = '6' + digits;
-      else if (digits.startsWith('1') && (digits.length === 9 || digits.length === 10)) digits = '60' + digits;
-      if (digits.length >= 8) {
-        waUrl = `https://api.whatsapp.com/send?phone=${digits}&text=${encoded}`;
-      }
-    }
-    window.open(waUrl, '_blank');
   };
 
   return (
@@ -75,13 +62,9 @@ export function OutputView({ onCopy }: { onCopy: (msg: string) => Promise<boolea
             <AutoResizeTextarea value={msg} />
             <button 
               type="button"
-              onClick={() => i === 0 ? handleCopyAndOpenWhatsApp(msg) : void handleCopyDetails(msg)}
-              aria-label={i === 0
-                ? (appLanguage === 'ms' ? 'Salin & Buka WhatsApp' : 'Copy & Open WhatsApp')
-                : (appLanguage === 'ms' ? 'Salin butiran' : 'Copy details')}
-              title={i === 0
-                ? (appLanguage === 'ms' ? 'Salin & Buka WhatsApp' : 'Copy & Open WhatsApp')
-                : (appLanguage === 'ms' ? 'Salin butiran' : 'Copy details')}
+              onClick={() => void (i === 0 ? handleCopyMainMessage(msg) : handleCopyDetails(msg))}
+              aria-label={appLanguage === 'ms' ? 'Salin butiran' : 'Copy details'}
+              title={appLanguage === 'ms' ? 'Salin butiran' : 'Copy details'}
               className="absolute top-8 sm:top-9 right-2 sm:right-3 w-10 h-10 sm:w-12 sm:h-12 bg-white border border-gray-100 rounded-full flex items-center justify-center text-primary shadow-sm active:scale-90 transition-all hover:bg-surface"
             >
               <Copy className="w-4 h-4 sm:w-5 sm:h-5" />

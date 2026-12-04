@@ -67,3 +67,42 @@ export function getAnalysisOrderValue(
   }
   return { count, value };
 }
+
+export function sumAnalysisIncomeForMonth(
+  analysisIncome: AnalysisIncomeByDay,
+  monthPrefix: string,
+): { count: number; value: number } {
+  const prefix = `${monthPrefix}-`;
+  let count = 0;
+  let value = 0;
+  for (const [dayKey, entry] of analysisIncome.entries()) {
+    if (dayKey.startsWith(prefix)) {
+      count += entry.count;
+      value += entry.value;
+    }
+  }
+  return { count, value };
+}
+
+export function getAnalysisMonthValue(
+  orders: OrderHistoryItem[],
+  deletedOrderIds: string[],
+  monthPrefix: string,
+) {
+  const deletedIds = new Set(deletedOrderIds);
+  const prefix = `${monthPrefix}-`;
+  let count = 0;
+  let value = 0;
+  for (const item of orders) {
+    const state = item.state;
+    const ids = [item.id, state?.orderId, ...(state?.previousOrderIds || [])];
+    if (state?.isDeleted || ids.some(id => id && deletedIds.has(id))) continue;
+    if (!String(state?.customerName || state?.name || '').trim()) continue;
+    const timestamp = getAnalysisTimestamp({}, state);
+    if (timestamp === null || !malaysiaOrderDay.format(timestamp).startsWith(prefix)) continue;
+    count += 1;
+    value += extractPendapatanValue(item);
+  }
+  return { count, value };
+}
+
