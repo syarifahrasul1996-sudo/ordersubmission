@@ -643,6 +643,11 @@ export function normalizeNameStr(name?: string): string {
   return String(name).trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+export function isEditOrderValue(orderVal?: unknown): boolean {
+  if (!orderVal) return false;
+  return String(orderVal).trim().toLowerCase().includes('edit');
+}
+
 export function parseMainType(orderVal?: string): string {
   if (!orderVal) return 'Pesanan';
   const trimmed = String(orderVal).trim();
@@ -654,6 +659,46 @@ export function parseMainType(orderVal?: string): string {
   if (lower.includes('borang')) return 'Borang';
   
   return trimmed || 'Pesanan';
+}
+
+export function getOrderDisplayLabel(state?: {
+  customerOrder?: string;
+  mainType?: string;
+  customDoc?: string;
+  isEditMode?: boolean;
+} | null): string {
+  if (!state) return 'Pesanan';
+  const customerOrder = String(state.customerOrder || '').trim();
+  const mainType = String(state.mainType || '').trim();
+  const customDoc = String(state.customDoc || '').trim();
+  const isEdit = Boolean(state.isEditMode) || isEditOrderValue(customerOrder) || isEditOrderValue(mainType);
+
+  if (customerOrder) {
+    const lowerOrder = customerOrder.toLowerCase();
+    if (lowerOrder === 'lain2' || lowerOrder === 'lain-lain') {
+      const base = customDoc || customerOrder;
+      return isEdit && !isEditOrderValue(base) ? `${base} (Edit)` : base;
+    }
+    if (lowerOrder === 'resume' && isEdit) {
+      return 'Edit Resume';
+    }
+    return isEdit && !isEditOrderValue(customerOrder) ? `${customerOrder} (Edit)` : customerOrder;
+  }
+
+  if (mainType === 'Lain-lain') {
+    const base = customDoc || 'Dokumen';
+    return isEdit && !isEditOrderValue(base) ? `${base} (Edit)` : base;
+  }
+
+  if (mainType === 'Resume' && isEdit) {
+    return 'Edit Resume';
+  }
+
+  if (mainType) {
+    return isEdit && !isEditOrderValue(mainType) ? `${mainType} (Edit)` : mainType;
+  }
+
+  return isEdit ? 'Edit' : 'Pesanan';
 }
 
 export function isTemporaryOrderId(id?: unknown): boolean {
@@ -1002,6 +1047,14 @@ function mergeOrderRecords<T extends OrderHistoryItem = OrderHistoryItem>(a: T, 
       ? newerState.syncStatus
       : (olderState.syncStatus === 'synced' ? 'synced' : (newerState.syncStatus || olderState.syncStatus || 'synced'));
 
+  const resolvedCustomerOrder =
+    newerState.customerOrder || olderState.customerOrder || newerState.mainType || olderState.mainType || 'Resume';
+  const resolvedMainType =
+    newerState.mainType || olderState.mainType || parseMainType(resolvedCustomerOrder);
+  const resolvedEditMode = isEditOrderValue(resolvedCustomerOrder) ||
+    isEditOrderValue(resolvedMainType) ||
+    Boolean(newerState.isEditMode !== undefined ? newerState.isEditMode : olderState.isEditMode);
+
   const mergedState = {
     ...olderState,
     ...newerState,
@@ -1014,8 +1067,9 @@ function mergeOrderRecords<T extends OrderHistoryItem = OrderHistoryItem>(a: T, 
     googleSheetLink: validLink,
     customerName: newerState.customerName || olderState.customerName || '',
     customerPhone: preserveContactUsername(newerState.customerPhone || newerState.phone, olderState.customerPhone || olderState.phone) || olderState.customerPhone || olderState.phone || '',
-    mainType: newerState.mainType || olderState.mainType || parseMainType(newerState.customerOrder || olderState.customerOrder),
-    customerOrder: newerState.customerOrder || olderState.customerOrder || newerState.mainType || olderState.mainType || 'Resume',
+    mainType: resolvedMainType,
+    customerOrder: resolvedCustomerOrder,
+    isEditMode: resolvedEditMode,
     dueTimestamp: newerState.dueTimestamp || olderState.dueTimestamp || 0,
     customerDue: newerState.customerDue || olderState.customerDue || '',
     hasNotified: Boolean(aState.hasNotified || bState.hasNotified),

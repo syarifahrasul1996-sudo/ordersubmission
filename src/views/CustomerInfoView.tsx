@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { RefreshCcw, Save, Check, ExternalLink, LogOut, AlertCircle, ChevronDown, History, Trash2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useAppContext } from '../AppContext';
-import { autoPrefixUsernameAt, formatPhoneUniversal, parseDateStringToTimestamp, normalizeUrgencyForSheet, deduplicateHistoryList, isTemporaryOrderId, normalizeNameStr, normalizePhoneDigits, parsePhoneAndUsername } from '../utils';
+import { autoPrefixUsernameAt, formatPhoneUniversal, parseDateStringToTimestamp, normalizeUrgencyForSheet, deduplicateHistoryList, isTemporaryOrderId, normalizeNameStr, normalizePhoneDigits, parsePhoneAndUsername, parseMainType, isEditOrderValue } from '../utils';
 import { getActiveScriptUrl, resolveSpreadsheetIdForYear, isValidAppsScriptUrl, postToGoogleScript, deleteSavedOrderFromCloud } from '../utils/cloudConfig';
 import { Toast } from '../components/Toast';
 import { SetupHelper } from '../components/SetupHelper';
@@ -18,7 +18,9 @@ export function CustomerInfoView() {
   const computeInitialValues = useCallback(() => {
 
     let initOrder = '';
-    if (state.mainType === 'Resume') {
+    if (state.mainType === 'Edit Resume') {
+      initOrder = 'Edit Resume';
+    } else if (state.mainType === 'Resume') {
       initOrder = state.isEditMode ? 'Edit Resume' : 'Resume';
     } else if (state.mainType === 'Surat') {
       initOrder = 'Surat';
@@ -372,6 +374,17 @@ export function CustomerInfoView() {
     setShowResumeBanner(false);
   };
 
+  const resolveOrderFields = (orderVal: string) => {
+    const trimmed = String(orderVal || '').trim();
+    if (!trimmed) return {};
+    if (trimmed === 'Edit Resume') return { mainType: 'Resume', isEditMode: true };
+    if (trimmed === 'Resume') return { mainType: 'Resume', isEditMode: false };
+    if (trimmed === 'Edit PDF') return { mainType: 'Edit PDF', isEditMode: true };
+    if (trimmed === 'Surat') return { mainType: 'Surat', isEditMode: false };
+    if (trimmed === 'Lain2') return { mainType: 'Lain-lain', isEditMode: false };
+    return { mainType: parseMainType(trimmed), isEditMode: isEditOrderValue(trimmed) };
+  };
+
   const syncStateAndSave = (isDraftSave = false) => {
     // Sync state one last time before saving
     setState(prev => ({
@@ -379,6 +392,7 @@ export function CustomerInfoView() {
       customerName: name,
       customerPhone: phone,
       customerOrder: order,
+      ...resolveOrderFields(order),
       customerTemplate: template,
       customerBahasa: bahasa,
       customerAddOn: addOn,
@@ -598,7 +612,9 @@ export function CustomerInfoView() {
     setHasSubmittedAttempt(true);
     if (!jenis) {
       setErrorMsg(appLanguage === 'ms' ? 'Sila pilih tahap urgensi.' : 'Please select an urgency level.');
-      document.getElementById('order-urgency')?.focus();
+      const el = document.getElementById('order-urgency');
+      el?.focus();
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     const trimmedPrice = String(price || '').trim();
@@ -615,13 +631,19 @@ export function CustomerInfoView() {
             : 'Please fill Customer Name, Phone Number and Price (RM) fields.'
         );
       }
+      const missingId = !name.trim() ? 'order-name' : (!phone.trim() ? 'order-phone' : 'order-price');
+      const el = document.getElementById(missingId);
+      el?.focus();
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
     
     const { timestamp: parsedTimestamp, date: targetDate } = parseDateStringToTimestamp(due, 0);
     if (!parsedTimestamp) {
       setErrorMsg(appLanguage === 'ms' ? 'Sila masukkan tarikh siap yang sah.' : 'Please enter a valid due date.');
-      document.getElementById('order-due')?.focus();
+      const el = document.getElementById('order-due');
+      el?.focus();
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
 
@@ -718,6 +740,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
       orderLink: link,
       googleSheetLink: link,
       customerOrder: order,
+      ...resolveOrderFields(order),
       customerTemplate: finalFormattedTemplate,
       customerBahasa: bahasa,
       customerAddOn: addOn,
@@ -1118,6 +1141,15 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
       </div>
 
       <div className="space-y-3.5">
+        {errorMsg && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 p-3 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 rounded-xl text-xs font-semibold border border-red-200 dark:border-red-900/50 whitespace-pre-wrap animate-fade-in"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
         {showResumeBanner && (
           <div className="bg-amber-50 dark:bg-amber-950/20 text-amber-950 dark:text-amber-200 border border-amber-200/50 dark:border-amber-800/20 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between animate-fade-in mb-2">
             <div className="flex gap-2.5 items-start">
@@ -1164,6 +1196,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
             {appLanguage === 'ms' ? 'Nama Pelanggan' : 'Customer Name'}
           </label>
           <input 
+            id="order-name"
             type="text" 
             value={name}
             onChange={(e) => {
@@ -1171,6 +1204,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
               // Capitalize first letter of each word in real-time as they type
               const properVal = val.replace(/(^|\s)\S/g, (match) => match.toUpperCase());
               setName(properVal);
+              if (errorMsg) setErrorMsg('');
             }}
             onBlur={() => setName(name.trim().replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.substring(1).toLowerCase()))}
             placeholder={appLanguage === 'ms' ? 'Cth: Ali bin Abu' : 'E.g. John Doe'}
@@ -1188,9 +1222,13 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
             {appLanguage === 'ms' ? 'No. Telefon / Username' : 'Phone / Username'}
           </label>
           <input 
+            id="order-phone"
             type="text" 
             value={phone}
-            onChange={(e) => setPhone(autoPrefixUsernameAt(e.target.value))}
+            onChange={(e) => {
+              setPhone(autoPrefixUsernameAt(e.target.value));
+              if (errorMsg) setErrorMsg('');
+            }}
             onBlur={() => setPhone(formatPhoneUniversal(phone))}
             placeholder={appLanguage === 'ms' ? '01X-XXX XXXX atau @username' : '01X-XXX XXXX or @username'}
             autoCapitalize="none"
@@ -1296,12 +1334,16 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
             {appLanguage === 'ms' ? 'Harga (RM)' : 'Price (RM)'} <span className="text-rose-500">*</span>
           </label>
           <input 
+            id="order-price"
             type="number"
             step="0.01"
             min="0"
             required
             value={price}
-            onChange={(e) => setPrice(e.target.value)}
+            onChange={(e) => {
+              setPrice(e.target.value);
+              if (errorMsg) setErrorMsg('');
+            }}
             placeholder={appLanguage === 'ms' ? 'Contoh: 30.00' : 'Example: 30.00'}
             className={cn(
               "w-full h-[46px] bg-surface rounded-xl px-4 font-bold text-text border outline-none transition-all placeholder:text-gray-300 text-sm",

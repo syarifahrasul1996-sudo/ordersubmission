@@ -18,7 +18,7 @@ import {
   CrossDeviceNotificationState,
 } from './lib/fcm';
 import { useBackgroundSync } from './utils/backgroundSync';
-import { deduplicateHistoryList, smartFetchGoogleScript, normalizeUrgencyForSheet, isTemporaryOrderId, areDueDatesCompatible } from './utils';
+import { deduplicateHistoryList, smartFetchGoogleScript, normalizeUrgencyForSheet, isTemporaryOrderId, areDueDatesCompatible, getOrderDisplayLabel, isEditOrderValue, parseMainType } from './utils';
 import { getOrderDueTimestamp } from './utils/orderWindow';
 import { postToGoogleScript, DEFAULT_SPREADSHEET_ID, mergeRemoteSheetConfigs, resolveSpreadsheetIdForYear } from './utils/cloudConfig';
 
@@ -531,6 +531,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
             }
             if (remote.customerOrder && remote.customerOrder !== nextState.customerOrder) {
               nextState.customerOrder = remote.customerOrder;
+              nextState.mainType = remote.mainType || parseMainType(remote.customerOrder);
+              nextState.isEditMode = isEditOrderValue(remote.customerOrder || remote.mainType);
+              mod = true;
+            } else if (remote.mainType && remote.mainType !== nextState.mainType) {
+              nextState.mainType = remote.mainType;
+              if (isEditOrderValue(remote.mainType)) {
+                nextState.isEditMode = true;
+              }
               mod = true;
             }
             if (remote.customerTemplate !== undefined && remote.customerTemplate !== (nextState.customerTemplate || '')) {
@@ -617,7 +625,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
               itemPrice: remPrice,
               harga: remPrice,
               bayaran: remPrice,
-              mainType: rem.mainType || 'Pesanan',
+              mainType: rem.mainType || parseMainType(rem.customerOrder),
+              isEditMode: isEditOrderValue(rem.customerOrder || rem.mainType),
               subType: rem.subType || '',
               dueTimestamp: rem.dueTimestamp || 0,
               isDelivered: Boolean(rem.isDelivered),
@@ -892,7 +901,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             continue;
           }
 
-          const { hasNotified, hasDueAlerted, hasThreeHourChecked, customerName, subType, mainType, isDelivered } = item.state;
+          const { hasNotified, hasDueAlerted, hasThreeHourChecked, customerName, subType, isDelivered } = item.state;
+          const displayOrderType = getOrderDisplayLabel(item.state);
           const dueTimestamp = getOrderDueTimestamp(item);
 
           if (dueTimestamp && !isDelivered) {
@@ -939,7 +949,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                       let displayed = false;
                       if (!item.state.googleSheetLink || item.state.googleSheetLink.trim() === '') {
                         const notifyTitle = lang === 'ms' ? 'Status Tempahan' : 'Ask Order Status';
-                        const notifyBody = `${customerName || 'Customer'} (${mainType || 'Tempahan'}) - Dah siap ke belum? Link masih belum dimasukkan.`;
+                        const notifyBody = `${customerName || 'Customer'} (${displayOrderType || 'Tempahan'}) - Dah siap ke belum? Link masih belum dimasukkan.`;
                         displayed = await showServiceWorkerNotification(notifyTitle, {
                           body: notifyBody,
                           tag: `three_hour_${item.id}`,
@@ -959,7 +969,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                     console.warn('Auto background sync failed:', err);
                     if (!item.state.googleSheetLink || item.state.googleSheetLink.trim() === '') {
                       const notifyTitle = lang === 'ms' ? 'Status Tempahan' : 'Ask Order Status';
-                      const notifyBody = `${customerName || 'Customer'} (${mainType || 'Tempahan'}) - Dah siap ke belum? Link masih belum dimasukkan.`;
+                      const notifyBody = `${customerName || 'Customer'} (${displayOrderType || 'Tempahan'}) - Dah siap ke belum? Link masih belum dimasukkan.`;
                       const displayed = await showServiceWorkerNotification(notifyTitle, {
                         body: notifyBody,
                         tag: `three_hour_${item.id}`,
@@ -977,7 +987,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               } else {
                 if (!item.state.googleSheetLink || item.state.googleSheetLink.trim() === '') {
                   const notifyTitle = lang === 'ms' ? 'Status Tempahan' : 'Ask Order Status';
-                  const notifyBody = `${customerName || 'Customer'} (${mainType || 'Tempahan'}) - Dah siap ke belum? Link masih belum dimasukkan.`;
+                  const notifyBody = `${customerName || 'Customer'} (${displayOrderType || 'Tempahan'}) - Dah siap ke belum? Link masih belum dimasukkan.`;
                   const displayed = await showServiceWorkerNotification(notifyTitle, {
                     body: notifyBody,
                     tag: `three_hour_${item.id}`,
@@ -995,8 +1005,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (!hasNotified && timeUntilDue > 0 && timeUntilDue <= TWENTY_MINS) {
               const title = lang === 'ms' ? 'Pesanan Bakal Selesai!' : 'Order Due Soon!';
               const body = lang === 'ms'
-                ? `Pesanan untuk ${customerName || 'Pelanggan'} (${mainType} ${subType || ''}) berbaki kurang dari 20 minit!`
-                : `Order for ${customerName || 'Customer'} (${mainType} ${subType || ''}) is due in less than 20 minutes!`;
+                ? `Pesanan untuk ${customerName || 'Pelanggan'} (${displayOrderType}${subType && !isEditOrderValue(displayOrderType) ? ' ' + subType : ''}) berbaki kurang dari 20 minit!`
+                : `Order for ${customerName || 'Customer'} (${displayOrderType}${subType && !isEditOrderValue(displayOrderType) ? ' ' + subType : ''}) is due in less than 20 minutes!`;
 
               const displayed = await showServiceWorkerNotification(title, {
                 body,
@@ -1014,8 +1024,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (!hasDueAlerted && timeUntilDue <= 0 && timeUntilDue >= -FORTY_EIGHT_HOURS) {
               const title = lang === 'ms' ? 'Tempahan Sudah Sampai Tempoh!' : 'Order Deadline Reached!';
               const body = lang === 'ms'
-                ? `Tempahan untuk ${customerName || 'Pelanggan'} (${mainType} ${subType || ''}) sudah sampai tempoh sekarang!`
-                : `Order for ${customerName || 'Customer'} (${mainType} ${subType || ''}) is due now!`;
+                ? `Tempahan untuk ${customerName || 'Pelanggan'} (${displayOrderType}${subType && !isEditOrderValue(displayOrderType) ? ' ' + subType : ''}) sudah sampai tempoh sekarang!`
+                : `Order for ${customerName || 'Customer'} (${displayOrderType}${subType && !isEditOrderValue(displayOrderType) ? ' ' + subType : ''}) is due now!`;
 
               const displayed = await showServiceWorkerNotification(title, {
                 body,
@@ -1073,7 +1083,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       customerName: item.state.customerName || 'Pelanggan',
       customerPhone: item.state.customerPhone || item.state.phone || '',
       customerDue: item.state.customerDue || '',
-      customerOrder: item.state.customerOrder || item.state.mainType || 'Pesanan',
+      customerOrder: item.state.customerOrder || getOrderDisplayLabel(item.state),
       customerTemplate: item.state.customerTemplate || item.state.template || '',
       customerBahasa: item.state.customerBahasa || '',
       customerAddOn: item.state.customerAddOn || '',
@@ -1630,10 +1640,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       resumeLangs: Array.isArray(s.resumeLangs) ? s.resumeLangs : INITIAL_STATE.resumeLangs,
       timestamp: item.timestamp,
       historyId: item.id,
-      isEditMode: Boolean(s.isEditMode || s.mainType === 'Edit Resume' || s.mainType === 'Edit PDF')
+      isEditMode: Boolean(s.isEditMode || isEditOrderValue(s.customerOrder) || isEditOrderValue(s.mainType))
     });
     // Go to the appropriate form view based on state
-    if (s.mainType === 'Resume' || s.mainType === 'Curriculum Vitae') {
+    if (s.mainType === 'Resume' || s.mainType === 'Edit Resume' || s.mainType === 'Curriculum Vitae') {
       setViewStack(['home', 'resume-type', 'resume-form-fields', 'customer-info']);
     } else {
       setViewStack(['home', 'general-form', 'customer-info']);
@@ -1670,7 +1680,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       resumeLangs: Array.isArray(s.resumeLangs) ? s.resumeLangs : INITIAL_STATE.resumeLangs,
       timestamp: item.timestamp,
       historyId: item.id,
-      isEditMode: Boolean(s.isEditMode || s.mainType === 'Edit Resume' || s.mainType === 'Edit PDF')
+      isEditMode: Boolean(s.isEditMode || isEditOrderValue(s.customerOrder) || isEditOrderValue(s.mainType))
     });
     setViewStack(['home', 'history', 'customer-info']);
   };

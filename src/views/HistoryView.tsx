@@ -4,7 +4,7 @@ import { AppState, INITIAL_STATE } from '../types';
 import { cn } from '../cn';
 import { Clock, Trash2, Calendar, AlertCircle, RefreshCcw, Save, Bell, Check, Search, Database, Phone, Settings, ChevronDown, ChevronUp, Link, X, ArrowRight, Zap, Code, ExternalLink } from 'lucide-react';
 import { useAppContext } from '../AppContext';
-import { formatPhoneUniversal, getWhatsAppLink, preserveContactUsername, parsePhoneAndUsername, parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, parseMainType, deduplicateHistoryList, reconcileOrdersByUniqueId, extractPendapatanValue, smartFetchGoogleScript, isTemporaryOrderId, normalizeUrgencyForSheet } from '../utils';
+import { formatPhoneUniversal, getWhatsAppLink, preserveContactUsername, parsePhoneAndUsername, parseDateStringToTimestamp, normalizeNameStr, normalizePhoneDigits, parseMainType, getOrderDisplayLabel, isEditOrderValue, deduplicateHistoryList, reconcileOrdersByUniqueId, extractPendapatanValue, smartFetchGoogleScript, isTemporaryOrderId, normalizeUrgencyForSheet } from '../utils';
 import { getOrderDueTimestamp, isActivePendingOrder } from '../utils/orderWindow';
 import { getPhoneSearchDigits, matchesPhoneSearch } from '../utils/phoneSearch';
 import {
@@ -826,7 +826,9 @@ export function HistoryView() {
             
             let parsedTemplate = orderData.template ? String(orderData.template).trim().toUpperCase() : '';
 
-            const parsedType = parseMainType(orderData.order);
+            const sheetOrderText = String(orderData.order || '').trim();
+            const parsedType = parseMainType(sheetOrderText);
+            const parsedIsEdit = sheetOrderText ? isEditOrderValue(sheetOrderText) : undefined;
             const parsedPrice = extractPendapatanValue(orderData);
 
             const newState = {
@@ -834,7 +836,7 @@ export function HistoryView() {
               spreadsheetId: res.spreadsheetId,
               customerName: parsedName,
               customerPhone: orderData.phone,
-              customerOrder: orderData.order || parsedType,
+              customerOrder: sheetOrderText || parsedType,
               template: parsedTemplate,
               customerTemplate: parsedTemplate,
               customerBahasa: orderData.bahasa,
@@ -848,6 +850,7 @@ export function HistoryView() {
               syncStatus: 'synced' as const,
               syncLastSuccess: currentNow,
               mainType: parsedType,
+              ...(parsedIsEdit !== undefined ? { isEditMode: parsedIsEdit } : {}),
               subType: '',
               itemPrice: parsedPrice,
               price: parsedPrice,
@@ -892,6 +895,8 @@ export function HistoryView() {
                 String(localState.customerName || '').trim() !== String(newState.customerName || '').trim() ||
                 String(localState.customerPhone || '').trim() !== String(newState.customerPhone || '').trim() ||
                 String(localState.customerOrder || '').trim() !== String(newState.customerOrder || '').trim() ||
+                String(localState.mainType || '').trim() !== String(newState.mainType || '').trim() ||
+                (parsedIsEdit !== undefined && !!localState.isEditMode !== parsedIsEdit) ||
                 String(localState.customerTemplate || '').trim() !== String(newState.customerTemplate || '').trim() ||
                 String(localState.customerBahasa || '').trim() !== String(newState.customerBahasa || '').trim() ||
                 String(localState.customerAddOn || '').trim() !== String(newState.customerAddOn || '').trim() ||
@@ -1237,12 +1242,8 @@ export function HistoryView() {
       googleSheetLink: orderData.link,
       orderId: generatedOrderId,
       dueTimestamp: dueTs,
-      mainType:
-        orderData.order === 'Resume'
-          ? 'Resume'
-          : orderData.order === 'Surat'
-          ? 'Surat'
-          : orderData.order || 'Lain-lain',
+      mainType: parseMainType(orderData.order),
+      isEditMode: isEditOrderValue(orderData.order),
       subType: '',
       customerInfo: ''
     };
@@ -1816,10 +1817,7 @@ export function HistoryView() {
                             </div>
 
                             <p className="font-bold text-sm sm:text-[13.5px] leading-tight text-[#111827]">
-                              {item.state?.mainType === 'Lain-lain'
-                                ? (item.state?.customDoc || item.state?.customerOrder || 'Dokumen')
-                                : (item.state?.mainType || item.state?.customerOrder || 'Pesanan')}{' '}
-                              {item.state?.isEditMode ? '(Edit)' : ''}
+                              {getOrderDisplayLabel(item.state)}
                               {item.state?.customerName
                                 ? ` - ${formatCustomerName(item.state.customerName)}`
                                 : ''}
@@ -1871,7 +1869,7 @@ export function HistoryView() {
                                 </span>
                               ) : null;
                             })(),
-                            (item.state?.mainType === 'Resume' && !item.state?.isEditMode && item.state?.template) ? (
+                            (item.state?.mainType === 'Resume' && !item.state?.isEditMode && !isEditOrderValue(item.state?.customerOrder) && item.state?.template) ? (
                               <span key="template" className="font-medium text-text">{item.state.template}</span>
                             ) : null,
                             item.state?.customerBahasa ? (
@@ -2091,7 +2089,7 @@ export function HistoryView() {
                         {draft.state.customerName || (appLanguage === 'ms' ? 'Tanpa Nama' : 'Untitled')}
                       </h4>
                       <p className="text-xs text-subtext font-medium">
-                        {draft.state.mainType} • {formattedDate}
+                        {getOrderDisplayLabel(draft.state)} • {formattedDate}
                       </p>
                     </div>
                     <button
