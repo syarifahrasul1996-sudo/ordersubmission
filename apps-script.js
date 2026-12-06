@@ -221,65 +221,88 @@ function doPost(e) {
       } : null;
 
       var updated = false;
-      var matchedSheet = null;
-      var matchedRow = null;
-
-      if (orderId) {
-        for (var s = 0; s < sheets.length; s++) {
-          var sheet = sheets[s];
-          var row = findRowByOrderId(sheet, orderId, optionalContentUpd);
-          if (row) {
-            matchedSheet = sheet;
-            matchedRow = row;
-            break;
-          }
-        }
-      }
-
-      if (!matchedRow && oldOrderIdUpd && oldOrderIdUpd !== orderId) {
-        for (var s2 = 0; s2 < sheets.length; s2++) {
-          var sheet2 = sheets[s2];
-          var row2 = findRowByOrderId(sheet2, oldOrderIdUpd, optionalContentUpd);
-          if (row2) {
-            matchedSheet = sheet2;
-            matchedRow = row2;
-            break;
-          }
-        }
-      }
-
-      if (!matchedRow && optionalContentUpd && optionalContentUpd.name) {
-        for (var s3 = 0; s3 < sheets.length; s3++) {
-          var sheet3 = sheets[s3];
-          var row3 = findRowByFallbackKey(
-            sheet3,
-            optionalContentUpd.name,
-            optionalContentUpd.phone,
-            optionalContentUpd.due,
-            optionalContentUpd.order
-          );
-          if (row3) {
-            matchedSheet = sheet3;
-            matchedRow = row3;
-            break;
-          }
-        }
-      }
-
       var matchedOrderId = orderId || oldOrderIdUpd;
-      if (matchedSheet && matchedRow) {
-        matchedSheet.getRange(matchedRow, 1).setValue(isDelivered);
-        var currentCellId = String(matchedSheet.getRange(matchedRow, 11).getValue() || "").trim();
+
+      var findExactRowsInSheet = function(sheet, targetId) {
+        var rows = [];
+        var lastRow = sheet.getLastRow();
+        if (lastRow < 2 || !targetId) return rows;
+        var cleanLower = String(targetId).trim().toLowerCase();
+        var colK = sheet.getRange(2, 11, lastRow - 1, 1).getValues();
+        for (var idx = 0; idx < colK.length; idx++) {
+          if (String(colK[idx][0] || "").trim().toLowerCase() === cleanLower) {
+            rows.push(idx + 2);
+          }
+        }
+        return rows;
+      };
+
+      var applyDeliveredToRow = function(targetSheet, targetRow) {
+        targetSheet.getRange(targetRow, 1).setValue(isDelivered);
+        var currentCellId = String(targetSheet.getRange(targetRow, 11).getValue() || "").trim();
         if (!currentCellId || currentCellId.indexOf("SYNC-") === 0) {
           var upgradedId = (orderId && orderId.indexOf("SYNC-") !== 0)
             ? orderId
             : generateAppsScriptOrderId();
-          matchedSheet.getRange(matchedRow, 11).setValue(upgradedId);
+          targetSheet.getRange(targetRow, 11).setValue(upgradedId);
           matchedOrderId = upgradedId;
         } else {
           matchedOrderId = currentCellId;
         }
         updated = true;
+      };
+
+      // Pass 1: Exact Order ID match across ALL sheets (updates all duplicate rows if any)
+      if (orderId && orderId.indexOf("SYNC-") !== 0) {
+        for (var s = 0; s < sheets.length; s++) {
+          var exactRows = findExactRowsInSheet(sheets[s], orderId);
+          for (var rIdx = 0; rIdx < exactRows.length; rIdx++) {
+            applyDeliveredToRow(sheets[s], exactRows[rIdx]);
+          }
+        }
+      }
+
+      // Pass 2: Exact oldOrderId match across ALL sheets
+      if (!updated && oldOrderIdUpd && oldOrderIdUpd !== orderId && oldOrderIdUpd.indexOf("SYNC-") !== 0) {
+        for (var s2 = 0; s2 < sheets.length; s2++) {
+          var exactOldRows = findExactRowsInSheet(sheets[s2], oldOrderIdUpd);
+          for (var rIdx2 = 0; rIdx2 < exactOldRows.length; rIdx2++) {
+            applyDeliveredToRow(sheets[s2], exactOldRows[rIdx2]);
+          }
+        }
+      }
+
+      // Pass 3: SYNC- synthetic ID match across sheets
+      if (!updated && ((orderId && orderId.indexOf("SYNC-") === 0) || (oldOrderIdUpd && oldOrderIdUpd.indexOf("SYNC-") === 0))) {
+        var syncId = (orderId && orderId.indexOf("SYNC-") === 0) ? orderId : oldOrderIdUpd;
+        for (var s3 = 0; s3 < sheets.length; s3++) {
+          var syncRow = findRowByOrderId(sheets[s3], syncId, null);
+          if (syncRow) {
+            applyDeliveredToRow(sheets[s3], syncRow);
+            break;
+          }
+        }
+      }
+
+      // Pass 4: Fallback matching by customer details across sheets
+      if (!updated && optionalContentUpd && optionalContentUpd.name) {
+        for (var s4 = 0; s4 < sheets.length; s4++) {
+          var fallbackRow = findRowByFallbackKey(
+            sheets[s4],
+            optionalContentUpd.name,
+            optionalContentUpd.phone,
+            optionalContentUpd.due,
+            optionalContentUpd.order
+          );
+          if (fallbackRow) {
+            applyDeliveredToRow(sheets[s4], fallbackRow);
+            break;
+          }
+        }
+      }
+
+      if (updated) {
+        SpreadsheetApp.flush();
       }
 
       return jsonResponse("success", "Updated delivered status for " + matchedOrderId, {
@@ -422,6 +445,8 @@ function doPost(e) {
         var newRow = targetSheet.getLastRow();
         applyRowTemplate(targetSheet, newRow);
       }
+
+      SpreadsheetApp.flush();
 
       return jsonResponse("success", "Successfully updated/created order", {
         orderId: finalOrderId,

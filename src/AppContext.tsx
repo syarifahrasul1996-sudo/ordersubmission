@@ -18,7 +18,7 @@ import {
   CrossDeviceNotificationState,
 } from './lib/fcm';
 import { useBackgroundSync } from './utils/backgroundSync';
-import { deduplicateHistoryList, smartFetchGoogleScript, normalizeUrgencyForSheet, isTemporaryOrderId, areDueDatesCompatible, getOrderDisplayLabel, isEditOrderValue, parseMainType } from './utils';
+import { deduplicateHistoryList, smartFetchGoogleScript, normalizeUrgencyForSheet, isTemporaryOrderId, areDueDatesCompatible, getOrderDisplayLabel, isEditOrderValue, parseMainType, getPendingOfflineQueueOrderIds, hasPendingSyncForOrder } from './utils';
 import { getOrderDueTimestamp } from './utils/orderWindow';
 import { postToGoogleScript, DEFAULT_SPREADSHEET_ID, mergeRemoteSheetConfigs, resolveSpreadsheetIdForYear } from './utils/cloudConfig';
 
@@ -181,6 +181,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return [];
   }
 });
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const syncQueueInFlightRef = useRef(false);
 
   const [deletedOrderIds, setDeletedOrderIds] = useState<string[]>(() => {
     try {
@@ -244,8 +247,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     localStorage.setItem('appLanguage', appLanguage);
   }, [appLanguage]);
 
-  const historyRef = useRef(history);
-  historyRef.current = history;
   const deletedOrderIdsRef = useRef(deletedOrderIds);
   deletedOrderIdsRef.current = deletedOrderIds;
   const appLanguageRef = useRef(appLanguage);
@@ -405,6 +406,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      const pendingQueueIds = getPendingOfflineQueueOrderIds();
       setHistory((prev) => {
         let changed = false;
         const updated = [...prev];
@@ -464,10 +466,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
           const localModified = Number(item.state.lastModifiedLocally) || Number(item.timestamp) || 0;
           const remoteModified = Number(remote.updatedAtMs) || (remote.updatedAt ? Date.parse(remote.updatedAt) || 0 : 0);
-          const recentlyEditedLocally = now - (item.state.lastModifiedLocally || 0) < 10000;
+          const recentlyEditedLocally = now - (item.state.lastModifiedLocally || 0) < 45000;
           if (recentlyEditedLocally && remoteModified <= localModified) return item;
 
-          const remoteIsNewer = remoteModified >= localModified || (!item.state.lastModifiedLocally && remoteModified > 0);
+          const remoteIsNewer = remoteModified > localModified || (!item.state.lastModifiedLocally && remoteModified > 0);
+          const hasPendingLocalSync = hasPendingSyncForOrder(pendingQueueIds, item);
 
           let mod = false;
           let nextItemId = itemId;
@@ -505,7 +508,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
 
           if (remoteIsNewer) {
-            if (remote.isDelivered !== undefined && remote.isDelivered !== Boolean(nextState.isDelivered)) {
+            if (!hasPendingLocalSync && !recentlyEditedLocally && remote.isDelivered !== undefined && remote.isDelivered !== Boolean(nextState.isDelivered)) {
               nextState.isDelivered = remote.isDelivered;
               mod = true;
             }
@@ -1198,7 +1201,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const addToOfflineQueue = (payload: any, webhookUrl: string, orderId: string = '') => {
     try {
       const queueStr = localStorage.getItem('db_offline_sync_queue');
-      const queue = queueStr ? JSON.parse(queueStr) : [];
+      let queue: any[] = queueStr ? JSON.parse(queueStr) : [];
+      if (!Array.isArray(queue)) queue = [];
+      const targetId = String(orderId || payload?.orderId || payload?.rowData?.[10] || '').trim();
+      const action = payload?.action;
+
+      if (targetId && action === 'update_delivered') {
+        const nextDelivered = Boolean(payload?.isDelivered);
+        queue = queue
+          .filter((q: any) => {
+            const qId = String(q?.id || q?.payload?.orderId || '').trim();
+            return !(q?.payload?.action === 'update_delivered' && qId === targetId);
+          })
+          .map((q: any) => {
+            const qId = String(q?.id || q?.payload?.rowData?.[10] || q?.payload?.orderId || '').trim();
+            if (q?.payload?.action === 'update_order' && qId === targetId && Array.isArray(q.payload.rowData)) {
+              const nextRow = [...q.payload.rowData];
+              nextRow[0] = nextDelivered;
+              return { ...q, payload: { ...q.payload, rowData: nextRow } };
+            }
+            return q;
+          });
+      } else if (targetId && action === 'update_order') {
+        queue = queue.filter((q: any) => {
+          const qId = String(q?.id || q?.payload?.rowData?.[10] || q?.payload?.orderId || '').trim();
+          return !(q?.payload?.action === 'update_order' && qId === targetId);
+        });
+      }
+
       const uid = Math.random().toString(36).substring(2) + Date.now().toString(36);
       queue.push({
         uid,
@@ -1215,6 +1245,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   };
 
   const syncOfflineQueue = async () => {
+    if (syncQueueInFlightRef.current) {
+      return;
+    }
     if (!navigator.onLine) {
       setIsOnline(false);
       return;
@@ -1241,92 +1274,139 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    syncQueueInFlightRef.current = true;
     setIsSyncing(true);
-      let processedCount = 0;
+    let processedCount = 0;
 
-    for (let i = 0; i < queue.length; i++) {
-      const item = queue[i];
-      if (!navigator.onLine) {
-        setIsOnline(false);
-        break;
-      }
-
-      try {
-        let payloadToSend = item.payload;
-        if (
-          payloadToSend?.action === 'update_order' &&
-          Array.isArray(payloadToSend?.rowData) &&
-          payloadToSend.rowData.length > 7
-        ) {
-          const nextRowData = [...payloadToSend.rowData];
-          nextRowData[7] = normalizeUrgencyForSheet(nextRowData[7]);
-          payloadToSend = { ...payloadToSend, rowData: nextRowData };
+    try {
+      for (let i = 0; i < queue.length; i++) {
+        const item = queue[i];
+        if (!navigator.onLine) {
+          setIsOnline(false);
+          break;
         }
-        let result = await postToGoogleScript(item.webhookUrl, payloadToSend);
-        if (result?.status === 'success' && item.payload?.action === 'update_delivered' && result?.updated === false && item.payload?.oldOrderId) {
-          result = await postToGoogleScript(item.webhookUrl, {
-            ...item.payload,
-            orderId: item.payload.oldOrderId,
-            oldOrderId: item.payload.orderId,
-          });
-        }
-        if (result?.status !== 'success') continue;
-        if (item.payload?.action === 'update_delivered' && result?.updated === false) continue;
 
-        const targetOrderId = String(item.id || item.payload?.rowData?.[10] || item.payload?.orderId || '').trim();
-        const returnedId = String(result?.orderId || '').trim();
-        if (targetOrderId && (item.payload?.action === 'update_order' || item.payload?.action === 'update_delivered')) {
-          const nextCanonicalId = returnedId && !isTemporaryOrderId(returnedId) ? returnedId : '';
-          setHistory(prev =>
-            deduplicateHistoryList(
-              prev.map(h => {
-                const hId = String(h.id || '').trim();
-                const hOrderId = String(h.state?.orderId || '').trim();
-                const hPrev = Array.isArray(h.state?.previousOrderIds) ? h.state.previousOrderIds : [];
-                if (hId === targetOrderId || hOrderId === targetOrderId || hPrev.includes(targetOrderId)) {
-                  const finalId = nextCanonicalId || (!isTemporaryOrderId(hOrderId) ? hOrderId : hId);
-                  const mergedPrev = Array.from(
-                    new Set([...hPrev, hId, hOrderId, targetOrderId].map(v => String(v || '').trim()).filter(v => v && v !== finalId))
-                  ).slice(-20);
-                  return {
-                    ...h,
-                    id: finalId,
-                    state: {
-                      ...h.state,
-                      orderId: finalId,
-                      historyId: finalId,
-                      ...(mergedPrev.length > 0 ? { previousOrderIds: mergedPrev } : {}),
-                      syncStatus: 'synced' as const,
-                      syncLastSuccess: Date.now(),
-                      syncFailCount: 0,
-                    },
-                  };
-                }
-                return h;
-              })
-            )
+        try {
+          let payloadToSend = item.payload;
+          const targetOrderId = String(item.id || item.payload?.rowData?.[10] || item.payload?.orderId || '').trim();
+          const matchedLocalOrder = targetOrderId
+            ? historyRef.current.find(h => matchesTargetId(h, targetOrderId))
+            : undefined;
+
+          if (
+            payloadToSend?.action === 'update_order' &&
+            Array.isArray(payloadToSend?.rowData) &&
+            payloadToSend.rowData.length > 7
+          ) {
+            const nextRowData = [...payloadToSend.rowData];
+            nextRowData[7] = normalizeUrgencyForSheet(nextRowData[7]);
+            if (matchedLocalOrder?.state?.isDelivered !== undefined) {
+              nextRowData[0] = Boolean(matchedLocalOrder.state.isDelivered);
+            }
+            payloadToSend = { ...payloadToSend, rowData: nextRowData };
+          }
+          let result = await postToGoogleScript(item.webhookUrl, payloadToSend);
+          if (result?.status === 'success' && item.payload?.action === 'update_delivered' && result?.updated === false && item.payload?.oldOrderId) {
+            result = await postToGoogleScript(item.webhookUrl, {
+              ...item.payload,
+              orderId: item.payload.oldOrderId,
+              oldOrderId: item.payload.orderId,
+            });
+          }
+          if (result?.status === 'success' && item.payload?.action === 'update_delivered' && result?.updated === false && matchedLocalOrder?.state?.customerName && matchedLocalOrder?.state?.customerDue) {
+            const st = matchedLocalOrder.state;
+            const parsedDue = getOrderDueTimestamp(matchedLocalOrder);
+            const targetDate = parsedDue ? new Date(parsedDue) : new Date();
+            const monthNamesEn = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+            const monthNamesMs = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
+            const priceVal = Number(st.bayaran ?? st.harga ?? st.price ?? st.itemPrice ?? 0) || 0;
+            const resolvedId = String(st.orderId || matchedLocalOrder.id || targetOrderId).trim();
+            const fallbackRes = await postToGoogleScript(item.webhookUrl, {
+              action: 'update_order',
+              oldOrderId: item.payload.oldOrderId || resolvedId,
+              spreadsheetId: item.payload.spreadsheetId || st.spreadsheetId,
+              sheetName: `${monthNamesEn[targetDate.getMonth()]} ${targetDate.getFullYear()}`,
+              sheetNameEn: `${monthNamesEn[targetDate.getMonth()]} ${targetDate.getFullYear()}`,
+              sheetNameMs: `${monthNamesMs[targetDate.getMonth()]} ${targetDate.getFullYear()}`,
+              rowData: [
+                Boolean(item.payload.isDelivered),
+                st.customerName || '',
+                st.customerPhone || '',
+                st.customerOrder || st.mainType || 'Resume',
+                st.customerTemplate || st.template || '',
+                st.customerBahasa || '',
+                st.customerAddOn || '',
+                normalizeUrgencyForSheet(st.customerJenis),
+                st.customerDue || '',
+                st.orderLink || st.googleSheetLink || '',
+                resolvedId,
+                priceVal > 0 ? String(priceVal) : '',
+              ],
+            });
+            if (fallbackRes?.status === 'success') {
+              result = { ...fallbackRes, updated: true };
+            }
+          }
+          if (result?.status !== 'success') continue;
+          if (item.payload?.action === 'update_delivered' && result?.updated === false) continue;
+
+          const returnedId = String(result?.orderId || '').trim();
+          if (targetOrderId && (item.payload?.action === 'update_order' || item.payload?.action === 'update_delivered')) {
+            const nextCanonicalId = returnedId && !isTemporaryOrderId(returnedId) ? returnedId : '';
+            const syncedAt = Date.now();
+            setHistory(prev =>
+              deduplicateHistoryList(
+                prev.map(h => {
+                  const hId = String(h.id || '').trim();
+                  const hOrderId = String(h.state?.orderId || '').trim();
+                  const hPrev = Array.isArray(h.state?.previousOrderIds) ? h.state.previousOrderIds : [];
+                  if (hId === targetOrderId || hOrderId === targetOrderId || hPrev.includes(targetOrderId)) {
+                    const finalId = nextCanonicalId || (!isTemporaryOrderId(hOrderId) ? hOrderId : hId);
+                    const mergedPrev = Array.from(
+                      new Set([...hPrev, hId, hOrderId, targetOrderId].map(v => String(v || '').trim()).filter(v => v && v !== finalId))
+                    ).slice(-20);
+                    return {
+                      ...h,
+                      id: finalId,
+                      state: {
+                        ...h.state,
+                        orderId: finalId,
+                        historyId: finalId,
+                        ...(mergedPrev.length > 0 ? { previousOrderIds: mergedPrev } : {}),
+                        syncStatus: 'synced' as const,
+                        syncLastSuccess: syncedAt,
+                        lastModifiedLocally: syncedAt,
+                        syncFailCount: 0,
+                      },
+                    };
+                  }
+                  return h;
+                })
+              )
+            );
+          }
+
+          const currentQueue = JSON.parse(localStorage.getItem('db_offline_sync_queue') || '[]');
+          const remainingQueue = currentQueue.filter((queued: any) =>
+            item.uid ? queued.uid !== item.uid : queued.id !== item.id
           );
-        }
+          processedCount++;
 
-        const currentQueue = JSON.parse(localStorage.getItem('db_offline_sync_queue') || '[]');
-        const remainingQueue = currentQueue.filter((queued: any) =>
-          item.uid ? queued.uid !== item.uid : queued.id !== item.id
-        );
-        processedCount++;
-
-        if (remainingQueue.length === 0) {
-          localStorage.removeItem('db_offline_sync_queue');
-        } else {
-          localStorage.setItem('db_offline_sync_queue', JSON.stringify(remainingQueue));
+          if (remainingQueue.length === 0) {
+            localStorage.removeItem('db_offline_sync_queue');
+          } else {
+            localStorage.setItem('db_offline_sync_queue', JSON.stringify(remainingQueue));
+          }
+          updateQueueSize();
+        } catch (e) {
+          console.warn('Failed to sync offline item', e);
         }
-        updateQueueSize();
-      } catch (e) {
-        console.warn('Failed to sync offline item', e);
       }
+    } finally {
+      syncQueueInFlightRef.current = false;
+      setIsSyncing(false);
+      updateQueueSize();
     }
-
-    setIsSyncing(false);
-    updateQueueSize();
 
     if (processedCount > 0) {
       const now = Date.now();

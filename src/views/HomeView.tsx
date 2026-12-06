@@ -97,7 +97,7 @@ export function HomeView({ analysisIncome }: { analysisIncome?: AnalysisIncomeBy
 
       if (calcUrgency === 'all') {
         const lines = options.map(opt => `${opt.label}: ${appLanguage === 'ms' ? 'Kalau payment' : 'If payment at'} ${paymentTimeStr}, ${appLanguage === 'ms' ? 'siap' : 'ready'} ${formatEta(opt.hours)}`);
-        setEta(lines.join('\n'));
+        setEta(lines.join('\n\n'));
       } else {
         const opt = options.find(o => o.id === calcUrgency);
         if (opt) {
@@ -487,7 +487,7 @@ export function HomeView({ analysisIncome }: { analysisIncome?: AnalysisIncomeBy
             {appLanguage === 'ms' ? 'Format Anggaran Siap' : 'Formatted Ready Times'}
           </span>
           <div 
-            className="w-full pt-6 pb-2.5 px-2.5 pr-9 rounded-xl bg-white dark:bg-[#1C1C1E] border border-gray-100 dark:border-zinc-800/80 shadow-inner text-[11px] text-text font-medium leading-relaxed min-h-[44px] select-text font-sans space-y-1.5"
+            className="w-full pt-8 pb-3.5 px-3 pr-10 rounded-xl bg-white dark:bg-[#1C1C1E] border border-gray-100 dark:border-zinc-800/80 shadow-inner text-[11px] text-text font-medium leading-relaxed min-h-[44px] select-text font-sans space-y-2.5"
           >
             {eta.split('\n').filter(Boolean).map((line, index) => (
               <div key={index}>{line}</div>

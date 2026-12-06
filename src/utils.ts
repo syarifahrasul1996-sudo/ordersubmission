@@ -1269,3 +1269,90 @@ export async function smartFetchGoogleScript<T = any>(
     throw new Error(detail);
   }
 }
+
+export function getPendingOfflineQueueOrderIds(): Set<string> {
+  const ids = new Set<string>();
+  try {
+    const raw = safeGetLocalStorage('db_offline_sync_queue');
+    if (!raw) return ids;
+    const queue = JSON.parse(raw);
+    if (!Array.isArray(queue)) return ids;
+    for (const q of queue) {
+      const action = q?.payload?.action;
+      if (action && action !== 'update_delivered' && action !== 'update_order' && action !== 'delete_order') {
+        continue;
+      }
+      const candidates = [
+        q?.id,
+        q?.payload?.orderId,
+        q?.payload?.oldOrderId,
+        Array.isArray(q?.payload?.rowData) ? q.payload.rowData[10] : undefined,
+      ];
+      for (const c of candidates) {
+        const s = String(c ?? '').trim();
+        if (s) ids.add(s);
+      }
+    }
+  } catch {
+    // ignore malformed queue
+  }
+  return ids;
+}
+
+export function hasPendingSyncForOrder(
+  pendingIds: Set<string>,
+  item: { id?: unknown; state?: any } | null | undefined
+): boolean {
+  if (!item) return false;
+  const st = item.state || {};
+  if (
+    st.syncStatus === 'syncing' ||
+    st.syncStatus === 'failed' ||
+    st.syncStatus === 'sent_unverified'
+  ) {
+    return true;
+  }
+  if (pendingIds.size === 0) return false;
+  const candidates = [
+    item.id,
+    st.orderId,
+    st.historyId,
+    ...(Array.isArray(st.previousOrderIds) ? st.previousOrderIds : []),
+  ];
+  return candidates.some((c) => {
+    const s = String(c ?? '').trim();
+    return Boolean(s && pendingIds.has(s));
+  });
+}
+
+export function dedupeSyncedSheetOrders<T extends Record<string, any>>(orders: T[]): T[] {
+  if (!Array.isArray(orders) || orders.length <= 1) return Array.isArray(orders) ? orders : [];
+  const byPermanentId = new Map<string, number>();
+  const out: T[] = [];
+
+  for (const row of orders) {
+    if (!row || typeof row !== 'object') continue;
+    const rawId = String(row.orderId ?? '').trim();
+    if (!rawId || isTemporaryOrderId(rawId)) {
+      out.push(row);
+      continue;
+    }
+    const key = rawId.toLowerCase();
+    const existingIdx = byPermanentId.get(key);
+    if (existingIdx === undefined) {
+      byPermanentId.set(key, out.length);
+      out.push(row);
+    } else {
+      const existing = out[existingIdx];
+      out[existingIdx] = {
+        ...existing,
+        ...row,
+        isDelivered: Boolean(existing.isDelivered || row.isDelivered),
+        link: String(row.link || existing.link || ''),
+      };
+    }
+  }
+
+  return out;
+}
+

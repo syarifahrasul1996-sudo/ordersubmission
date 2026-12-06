@@ -766,7 +766,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
     try {
       // Columns: Checkbox, Nama, Phone Number, Order, Template, Bahasa, Add On, Jenis, Due, Link, Order ID
       const orderRow = [
-        state.isDelivered || false,
+        Boolean(savedOrder?.state?.isDelivered ?? state.isDelivered),
         finalFormattedName,
         formattedPhone,
         order,

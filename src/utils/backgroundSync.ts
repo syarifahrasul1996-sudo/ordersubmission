@@ -10,6 +10,9 @@ import {
   extractPendapatanValue,
   smartFetchGoogleScript,
   isTemporaryOrderId,
+  getPendingOfflineQueueOrderIds,
+  hasPendingSyncForOrder,
+  dedupeSyncedSheetOrders,
 } from '../utils';
 
 import { getActiveScriptUrl, getAnnualSheets, extractSpreadsheetId as extractId, isValidAppsScriptUrl } from './cloudConfig';
@@ -143,13 +146,15 @@ export async function silentBackgroundSync(
     const currentNow = Date.now();
     let hasUpdates = false;
 
+    const pendingQueueIds = getPendingOfflineQueueOrderIds();
     setHistory(prevHistory => {
       let updatedHistory = [...prevHistory];
 
       for (const res of results) {
         if (!res.success) continue;
 
-        for (const orderData of res.orders) {
+        const dedupedOrders = dedupeSyncedSheetOrders(res.orders);
+        for (const orderData of dedupedOrders) {
           const rawSheetOrderId = String(orderData.orderId ?? '').trim();
           const generatedOrderId =
             rawSheetOrderId ||
@@ -310,11 +315,13 @@ export async function silentBackgroundSync(
               localState.syncStatus !== 'synced';
 
             if (hasDiff) {
+              const nowMs = Date.now();
               const recentlyToggledOrEdited =
-                localState.lastModifiedLocally &&
-                currentNow - localState.lastModifiedLocally < 15000;
+                Boolean(localState.lastModifiedLocally) &&
+                Math.abs(nowMs - Number(localState.lastModifiedLocally)) < 45000;
+              const hasPendingLocalSync = hasPendingSyncForOrder(pendingQueueIds, existingItem);
 
-              if (!recentlyToggledOrEdited) {
+              if (!recentlyToggledOrEdited && !hasPendingLocalSync) {
                 const finalLink =
                   (orderData.link || '').trim() ||
                   localState.orderLink ||
@@ -341,7 +348,7 @@ export async function silentBackgroundSync(
                     ...(previousOrderIds.length > 0 ? { previousOrderIds } : {}),
                     orderLink: finalLink,
                     googleSheetLink: finalLink,
-                    lastModifiedLocally: currentNow,
+                    lastModifiedLocally: nowMs,
                     syncStatus: 'synced'
                   }
                 };
