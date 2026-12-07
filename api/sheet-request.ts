@@ -1,5 +1,4 @@
 import { type ApiRequest, type ApiResponse, readBody, sendJson } from "./_lib/push.js";
-import { getBuiltInSheetSecret } from "./_lib/sheetSecret.js";
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader("Cache-Control", "no-store");
@@ -21,23 +20,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return sendJson(res, 400, { error: "Invalid order request" });
   }
 
-  const serverSecret = getBuiltInSheetSecret(target, body.payload);
-  const finalTarget = new URL(target.toString());
-  let finalPayload = body.payload;
-  if (serverSecret) {
-    if (isWrite && finalPayload && !finalPayload.secret) {
-      finalPayload = { ...finalPayload, secret: serverSecret };
-    } else if (!isWrite && !finalTarget.searchParams.has("secret")) {
-      finalTarget.searchParams.set("secret", serverSecret);
-    }
-  }
-
+  // Apps Script validates credentials supplied by the caller. Never add a shared server secret.
   const signal = AbortSignal.timeout(45000);
   try {
-    let upstream = await fetch(finalTarget, {
+    let upstream = await fetch(target, {
       method: isWrite ? "POST" : "GET",
       headers: isWrite ? { "Content-Type": "text/plain;charset=utf-8" } : undefined,
-      body: isWrite ? JSON.stringify(finalPayload) : undefined,
+      body: isWrite ? JSON.stringify(body.payload) : undefined,
       redirect: "manual",
       signal,
     });

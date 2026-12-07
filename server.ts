@@ -7,7 +7,6 @@ import { createServer as createViteServer } from "vite";
 import { initializeApp, getApps, App } from "firebase-admin/app";
 import { getFirestore, FieldValue, Firestore } from "firebase-admin/firestore";
 import { getMessaging, Messaging } from "firebase-admin/messaging";
-import { getBuiltInSheetSecret } from "./api/_lib/sheetSecret.js";
 
 function timingSafeCompare(stored: string, provided: string): boolean {
   if (!stored || !provided) return false;
@@ -1921,31 +1920,21 @@ async function startServer() {
     target: URL,
     options: { payload?: Record<string, any>; signal: AbortSignal }
   ): Promise<{ ok: boolean; status: number; data: any }> {
-    const serverSecret = getBuiltInSheetSecret(target, options.payload);
+    // Apps Script validates credentials supplied by the caller. Never add a shared server secret.
     const isWrite = options.payload !== undefined;
 
-    const finalTarget = new URL(target.toString());
-    let finalPayload = options.payload;
-    if (serverSecret) {
-      if (isWrite && finalPayload && !finalPayload.secret) {
-        finalPayload = { ...finalPayload, secret: serverSecret };
-      } else if (!isWrite && !finalTarget.searchParams.has("secret")) {
-        finalTarget.searchParams.set("secret", serverSecret);
-      }
-    }
-
-    let upstream = await fetch(finalTarget, {
+    let upstream = await fetch(target, {
       method: isWrite ? "POST" : "GET",
       headers: isWrite
         ? { "Content-Type": "text/plain;charset=utf-8" }
         : { Accept: "application/json" },
-      body: isWrite ? JSON.stringify(finalPayload) : undefined,
+      body: isWrite ? JSON.stringify(options.payload) : undefined,
       redirect: "manual",
       signal: options.signal,
     });
 
     if ([301, 302, 303].includes(upstream.status)) {
-      const redirectUrl = new URL(upstream.headers.get("location") || "", finalTarget);
+      const redirectUrl = new URL(upstream.headers.get("location") || "", target);
       if (redirectUrl.origin !== "https://script.googleusercontent.com") {
         return {
           ok: false,
