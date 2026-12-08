@@ -12,7 +12,7 @@ import { safeGetLocalStorageJSON, safeSetLocalStorageJSON, safeRemoveLocalStorag
 import { generateOrderId, getSuggestedOrderDue } from '../utils/orderSubmission';
 
 export function CustomerInfoView() {
-  const { appLanguage, state, setState, goHome, viewStack, updateOrderHistoryState, updateSpecificHistoryItem, addToOfflineQueue, saveAsDraft: contextSaveAsDraft, deleteDraft, drafts, history, setHistory, resetOrderForm, deleteOrderFromHistory, deletedOrderIds } = useAppContext();
+  const { appLanguage, state, setState, goHome, viewStack, updateOrderHistoryState, updateSpecificHistoryItem, addToOfflineQueue, saveAsDraft: contextSaveAsDraft, deleteDraft, drafts, history, setHistory, resetOrderForm, deleteOrderFromHistory, deleteLocalOrderFromHistory, deletedOrderIds } = useAppContext();
   const isActive = viewStack[viewStack.length - 1] === 'customer-info';
 
   const computeInitialValues = useCallback(() => {
@@ -507,7 +507,9 @@ export function CustomerInfoView() {
   const deleteTargetId = String(
     storedOrderId || savedOrder?.id || state.historyId || syncFallbackKey || activeOrderId || ''
   ).trim();
+  const localOnly = savedOrder?.state?.syncStatus === 'saved_locally';
   const hasCloudRecord = Boolean(
+    !localOnly &&
     ((savedOrder && savedOrder.state?.syncStatus !== 'saved_locally') ||
       (!savedDraft && state.isEditMode)) &&
       resolvedDeleteSpreadsheetId &&
@@ -579,7 +581,18 @@ export function CustomerInfoView() {
         signatureKey,
       ].filter(Boolean) as string[];
 
-      if (savedOrder) {
+      if (localOnly && savedOrder) {
+        const result = deleteLocalOrderFromHistory(savedOrder.id);
+        if (result !== 'removed') {
+          throw new Error(result === 'pending'
+            ? (appLanguage === 'ms'
+              ? 'Tempahan ini sedang menunggu penyelarasan. Semak statusnya sebelum memadam.'
+              : 'This order is queued to sync. Check its status before deleting.')
+            : (appLanguage === 'ms'
+              ? 'Status tempahan sudah berubah. Semak tempahan dan cuba lagi.'
+              : 'The order status changed. Check the order and try again.'));
+        }
+      } else if (savedOrder) {
         deleteOrderFromHistory(savedOrder.id, extraBlacklist);
       } else if (state.isEditMode || extraBlacklist.length > 0) {
         deleteOrderFromHistory(deleteTargetId, extraBlacklist);
@@ -1707,7 +1720,11 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
                   {appLanguage === 'ms' ? 'Padam Tempahan?' : 'Delete Order?'}
                 </h3>
                 <p className="text-xs text-subtext leading-relaxed">
-                  {hasCloudRecord
+                  {localOnly
+                    ? (appLanguage === 'ms'
+                        ? 'Salinan pada peranti ini akan dipadam secara kekal. Google Sheet tidak akan diubah.'
+                        : 'This permanently removes the copy on this device. Google Sheets will not be changed.')
+                    : hasCloudRecord
                     ? (appLanguage === 'ms'
                         ? 'Adakah anda pasti mahu memadam tempahan ini? Rekod Google Sheet juga akan dipadamkan.'
                         : 'Are you sure you want to delete this order? Its Google Sheet record will also be removed.')
@@ -1720,14 +1737,14 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
             {deleteModalError && (
               <div className="p-3 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 rounded-xl text-xs font-medium border border-red-200/70 dark:border-red-900/40 space-y-2">
                 <p>{deleteModalError}</p>
-                <button
+                {!localOnly && <button
                   type="button"
                   onClick={() => handleDeleteOrder(true)}
                   disabled={isDeleting}
                   className="w-full h-9 rounded-lg bg-white dark:bg-zinc-900 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400 font-bold text-xs hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors disabled:opacity-50"
                 >
                   {appLanguage === 'ms' ? 'Padam Dari App Sahaja' : 'Delete From App Only'}
-                </button>
+                </button>}
               </div>
             )}
             <div className="flex items-center gap-2 pt-1">

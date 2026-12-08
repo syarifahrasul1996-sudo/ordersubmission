@@ -45,6 +45,7 @@ interface AppContextType {
   updateOrderHistoryState: (updates: Partial<AppState>) => void;
   updateSpecificHistoryItem: (id: string, updates: Partial<AppState>) => void;
   deleteOrderFromHistory: (id: string, extraBlacklistIds?: string[]) => void;
+  deleteLocalOrderFromHistory: (id: string) => 'removed' | 'changed' | 'pending';
   restoreOrderFromHistory: (id: string) => void;
   permanentlyDeleteOrderFromHistory: (id: string) => void;
   clearHistory: () => void;
@@ -1669,6 +1670,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const deleteLocalOrderFromHistory = (id: string) => {
+    const isLocalOrder = (item: OrderHistoryItem) =>
+      item.id === id && !item.state?.isDeleted && item.state?.syncStatus === 'saved_locally';
+    const item = historyRef.current.find(isLocalOrder);
+    if (!item) return 'changed';
+    if (hasPendingSyncForOrder(getPendingOfflineQueueOrderIds(), item)) return 'pending';
+
+    // Do not create a trash marker: reconciliation can turn those into Sheet deletions.
+    setHistory(prev => prev.filter(item => !isLocalOrder(item)));
+    return 'removed';
+  };
+
   const permanentlyDeleteOrderFromHistory = (id: string) => {
     const target = String(id || '').trim();
     setHistory(prev => {
@@ -1849,7 +1862,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useBackgroundSync(setHistory, deletedOrderIds);
 
   return (
-    <AppContext.Provider value={{ state, setState, viewStack, notificationOrder, openNotificationOrder, clearNotificationOrder, pushView, changeTab, startNewOrder, popView, goHome, reset, resetOrderForm, generatedMessages, setGeneratedMessages, history, setHistory, saveOrderToHistory, updateOrderHistoryState, updateSpecificHistoryItem, deleteOrderFromHistory, restoreOrderFromHistory, permanentlyDeleteOrderFromHistory, clearHistory, loadOrder, drafts, saveAsDraft, deleteDraft, loadDraft, theme, toggleTheme, appLanguage, toggleLanguage, isOnline, isSyncing, queueSize, lastSyncTime, syncOfflineQueue, addToOfflineQueue, deletedOrderIds, historyDeliveryFilter, setHistoryDeliveryFilter, historyPendingTimeFilter, setHistoryPendingTimeFilter, remoteReminders, recentSyncedAlerts, incomingAlertToast, dismissIncomingAlertToast, syncedDevicesCount, syncedDevices, sharedReadNotificationIds, isSyncingNotifications, lastNotificationSyncAt, markNotificationsRead, syncAllDevicesNotifications }}>
+    <AppContext.Provider value={{ state, setState, viewStack, notificationOrder, openNotificationOrder, clearNotificationOrder, pushView, changeTab, startNewOrder, popView, goHome, reset, resetOrderForm, generatedMessages, setGeneratedMessages, history, setHistory, saveOrderToHistory, updateOrderHistoryState, updateSpecificHistoryItem, deleteOrderFromHistory, deleteLocalOrderFromHistory, restoreOrderFromHistory, permanentlyDeleteOrderFromHistory, clearHistory, loadOrder, drafts, saveAsDraft, deleteDraft, loadDraft, theme, toggleTheme, appLanguage, toggleLanguage, isOnline, isSyncing, queueSize, lastSyncTime, syncOfflineQueue, addToOfflineQueue, deletedOrderIds, historyDeliveryFilter, setHistoryDeliveryFilter, historyPendingTimeFilter, setHistoryPendingTimeFilter, remoteReminders, recentSyncedAlerts, incomingAlertToast, dismissIncomingAlertToast, syncedDevicesCount, syncedDevices, sharedReadNotificationIds, isSyncingNotifications, lastNotificationSyncAt, markNotificationsRead, syncAllDevicesNotifications }}>
       {children}
     </AppContext.Provider>
   );

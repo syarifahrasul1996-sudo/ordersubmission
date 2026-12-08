@@ -118,6 +118,7 @@ export function HistoryView() {
     setHistory,
     clearHistory,
     deleteOrderFromHistory,
+    deleteLocalOrderFromHistory,
     restoreOrderFromHistory,
     permanentlyDeleteOrderFromHistory,
     loadOrder,
@@ -1836,16 +1837,45 @@ export function HistoryView() {
                             onClick={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
+                              const localOnly = item.state?.syncStatus === 'saved_locally';
                               setConfirmAction({
-                                title: appLanguage === 'ms' ? 'Padam Rekod?' : 'Delete Record?',
-                                message: appLanguage === 'ms' 
-                                  ? 'Adakah anda pasti mahu memadam rekod ini? Ia juga akan dipadamkan daripada Google Sheet anda.' 
-                                  : 'Are you sure you want to delete this record? It will also be deleted from your Google Sheet.',
+                                title: localOnly
+                                  ? (appLanguage === 'ms' ? 'Padam daripada peranti ini?' : 'Delete from this device?')
+                                  : (appLanguage === 'ms' ? 'Padam Rekod?' : 'Delete Record?'),
+                                message: localOnly
+                                  ? (appLanguage === 'ms'
+                                    ? 'Salinan pada peranti ini akan dipadam secara kekal. Google Sheet tidak akan diubah.'
+                                    : 'This permanently removes the copy on this device. Google Sheets will not be changed.')
+                                  : (appLanguage === 'ms'
+                                    ? 'Adakah anda pasti mahu memadam rekod ini? Ia juga akan dipadamkan daripada Google Sheet anda.'
+                                    : 'Are you sure you want to delete this record? It will also be deleted from your Google Sheet.'),
                                 onConfirm: async () => {
                                   setConfirmAction(null);
+                                  const changedMessage = appLanguage === 'ms'
+                                    ? 'Status tempahan sudah berubah. Semak tempahan dan cuba lagi.'
+                                    : 'The order status changed. Check the order and try again.';
+                                  if (localOnly) {
+                                    const result = deleteLocalOrderFromHistory(item.id);
+                                    if (result !== 'removed') {
+                                      setAlertMsg({
+                                        type: 'error',
+                                        message: result === 'pending'
+                                          ? (appLanguage === 'ms'
+                                            ? 'Tempahan ini sedang menunggu penyelarasan. Semak statusnya sebelum memadam.'
+                                            : 'This order is queued to sync. Check its status before deleting.')
+                                          : changedMessage,
+                                      });
+                                    }
+                                    return;
+                                  }
+                                  const current = historyRef.current.find(order => order.id === item.id);
+                                  if (!current || current.state?.isDeleted || current.state?.syncStatus === 'saved_locally') {
+                                    setAlertMsg({ type: 'error', message: changedMessage });
+                                    return;
+                                  }
                                   try {
-                                    await deleteSavedOrderFromCloud(item, state.spreadsheetId);
-                                    deleteOrderFromHistory(item.id);
+                                    await deleteSavedOrderFromCloud(current, state.spreadsheetId);
+                                    deleteOrderFromHistory(current.id);
                                     handleGlobalSyncRef.current?.(true);
                                   } catch (error) {
                                     setAlertMsg({
