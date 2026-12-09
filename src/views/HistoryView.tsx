@@ -1,4 +1,4 @@
-import { hasResumeBudgetMarker, RESUME_BUDGET_LABEL } from '../utils/resumePricing';
+import { hasResumeBudgetMarker, RESUME_BUDGET_LABEL, resumeTier } from '../utils/resumePricing';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { AppState, INITIAL_STATE } from '../types';
@@ -31,6 +31,58 @@ import {
 } from '../firebaseClient';
 import { safeSetLocalStorage, safeSetLocalStorageJSON } from '../utils/storage';
 import { SetupHelper } from '../components/SetupHelper';
+
+
+function OrderCardDocuments({ value }: { value: string }) {
+  const links = new Map<string, string>();
+  const unlinked: string[] = [];
+  let pending = '';
+  const add = (href: string, name: string) => {
+    try {
+      const url = new URL(href);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:' || links.has(url.href)) return;
+      const label = name.trim().replace(/[:| -]+$/, '');
+      const short = /\breference\b/i.test(label) ? 'Reference'
+        : /\bATS\b/i.test(label) ? 'ATS Resume'
+        : /\bcover letter\b/i.test(label) ? 'Cover Letter'
+        : /\bguidelines?\b/i.test(label) ? 'Guidelines'
+        : label || (/(^|\.)canva\.com$|^canva\.link$/.test(url.hostname) ? 'Canva'
+        : url.hostname === 'docs.google.com' ? 'Google Docs' : url.hostname.replace(/^www\./, ''));
+      links.set(url.href, short);
+    } catch { /* non-URL text is not a link */ }
+  };
+
+  for (const row of value.split(/\r?\n/)) {
+    const line = row.trim();
+    if (!line) continue;
+    const markdown = [...line.matchAll(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/gi)];
+    if (markdown.length) {
+      for (const match of markdown) add(match[2], match[1]);
+      pending = '';
+      continue;
+    }
+    const urls = [...line.matchAll(/https?:\/\/[^\s<>|]+/gi)];
+    if (!urls.length) {
+      if (pending) unlinked.push(pending);
+      pending = line;
+      continue;
+    }
+    urls.forEach((match, i) => add(match[0].replace(/[),;]+$/, ''), i === 0 ? (line.slice(0, match.index).trim() || pending) : ''));
+    pending = '';
+  }
+  if (pending) unlinked.push(pending);
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5" onClick={e => e.stopPropagation()}>
+      {[...links].map(([href, label]) => (
+        <a key={href} href={href} target="_blank" rel="noopener noreferrer" title={label}
+          className="inline-flex min-h-8 max-w-full items-center gap-1 rounded-lg border border-blue-200/70 bg-blue-50/50 px-2 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-300">
+          <span className="truncate">{label}</span><ExternalLink className="h-3 w-3 shrink-0" />
+        </a>
+      ))}
+      {unlinked.length > 0 && <span className="break-words text-xs text-subtext">{unlinked.join(' · ')}</span>}
+    </div>
+  );
+}
 
 const formatCustomerName = (name?: any) => {
   const str = String(name || '').trim();
@@ -1718,6 +1770,7 @@ export function HistoryView() {
                   const baseKey = String(item.id || item.state?.orderId || `order-${idx}`).trim() || `order-${idx}`;
                   const uniqueItemKey = seenMatchedKeys.has(baseKey) ? `${baseKey}__${idx}` : baseKey;
                   seenMatchedKeys.add(uniqueItemKey);
+                  const cardLink = String(item.state?.googleSheetLink || item.state?.orderLink || '').trim();
                   const lastEditedDateObj = new Date(item.timestamp || Date.now());
                   const formattedLastEditedDate = lastEditedDateObj.toLocaleString(
                     appLanguage === 'ms' ? 'ms-MY' : 'en-US',
@@ -1754,13 +1807,15 @@ export function HistoryView() {
 
                   const relDetails = hasDue ? getRelativeDayDetails(rawDueTimestamp, appLanguage) : null;
 
+                  const cardTier = resumeTier(item.state?.customerJenis || item.state?.urgency);
                   let barColor = "bg-gray-300";
                   if (isDelivered) barColor = "bg-blue-500";
                   else if (isDueSoon) barColor = "bg-rose-500";
                   else if (isOverdue) barColor = "bg-amber-500 font-extrabold";
-                  else if (item.state?.urgency === 'super' || item.state?.customerJenis?.toLowerCase().includes('super')) barColor = "bg-rose-600";
-                  else if (item.state?.urgency === 'urgent' || item.state?.customerJenis?.toLowerCase().includes('urgent')) barColor = "bg-orange-500";
-                  else if (item.state?.urgency === 'semi' || item.state?.customerJenis?.toLowerCase().includes('semi')) barColor = "bg-yellow-500";
+                  else if (cardTier === 'bajet' || hasResumeBudgetMarker(item.state?.customerAddOn)) barColor = "bg-violet-600";
+                  else if (cardTier === 'super') barColor = "bg-rose-600";
+                  else if (cardTier === 'urgent') barColor = "bg-orange-500";
+                  else if (cardTier === 'semi') barColor = "bg-yellow-500";
 
                   return (
                     <div
@@ -1887,7 +1942,7 @@ export function HistoryView() {
                                 }
                               });
                             }}
-                            className="relative z-20 w-9 h-9 pointer-events-auto bg-red-100 text-red-500 rounded-full flex items-center justify-center hover:bg-red-500 hover:text-white hover:scale-110 active:scale-90 transition-all shadow-sm duration-200"
+                            className="relative z-20 flex h-9 w-9 items-center justify-center rounded-lg text-subtext hover:bg-red-100 hover:text-red-600 active:scale-95 transition-all"
                             title={appLanguage === 'ms' ? 'Padam' : 'Delete'}
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1966,49 +2021,20 @@ export function HistoryView() {
                           </div>
                         )}
 
-                        {item.state?.orderId && (
-                          <div className="w-full flex items-center justify-between pt-0.5 mt-0.5">
-                            <div className="flex-1 truncate mr-2">
-                              <span className="text-subtext text-[10.5px]">Link:</span>{' '}
-                              {item.state?.googleSheetLink ? (
-                                <div className="flex flex-col gap-0.5">
-                                  {item.state.googleSheetLink
-                                    .split(/[\n,]+/)
-                                    .filter(Boolean)
-                                    .map((link, idx) => (
-                                      <a
-                                        key={idx}
-                                        href={link.trim()}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-blue-500 hover:underline font-medium truncate inline-block max-w-[150px] sm:max-w-[250px] text-[10.5px]"
-                                        onClick={(e) => e.stopPropagation()}
-                                        title={link.trim()}
-                                      >
-                                        {link.trim()}
-                                      </a>
-                                    ))}
-                                </div>
-                              ) : (
-                                <span className="text-gray-400 italic font-medium text-[10px]">
-                                  {appLanguage === 'ms' ? 'Belum dimasukkan' : 'Not entered'}
-                                </span>
-                              )}
-                            </div>
 
-                            <button
-                              type="button"
-                              onClick={(e) => handleSyncLink(e, item)}
-                              disabled={syncingId === item.id}
-                              className="shrink-0 flex items-center justify-center bg-gray-100 hover:bg-gray-200 hover:scale-105 active:scale-95 text-text p-1 rounded-full transition-all disabled:opacity-50"
-                              title={appLanguage === 'ms' ? 'Sync Link dari Google Sheet' : 'Sync Link from Google Sheet'}
-                            >
-                              <RefreshCcw
-                                className={`w-3 h-3 ${
-                                  syncingId === item.id ? 'animate-spin text-primary' : ''
-                                }`}
-                              />
-                            </button>
+                        {(cardLink || item.state?.orderId) && (
+                          <div className="flex w-full items-start justify-between gap-2">
+                            {cardLink ? <OrderCardDocuments value={cardLink} /> : (
+                              <span className="self-center text-xs text-subtext">{appLanguage === 'ms' ? 'Tiada pautan' : 'No links yet'}</span>
+                            )}
+                            {item.state?.orderId && (
+                              <button type="button" onClick={(e) => handleSyncLink(e, item)} disabled={syncingId === item.id}
+                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-subtext hover:bg-background hover:text-primary disabled:opacity-50"
+                                aria-label={appLanguage === 'ms' ? 'Segerakkan pautan' : 'Sync links'}
+                                title={appLanguage === 'ms' ? 'Segerakkan pautan' : 'Sync links'}>
+                                <RefreshCcw className={cn('h-4 w-4', syncingId === item.id && 'animate-spin text-primary')} />
+                              </button>
+                            )}
                           </div>
                         )}
 
@@ -2036,13 +2062,16 @@ export function HistoryView() {
                               : 'Not Delivered'}
                           </button>
 
-                          <div className="text-[9.5px] text-right text-subtext font-medium leading-none select-none">
-                            <span className="opacity-75">{appLanguage === 'ms' ? 'Disunting: ' : 'Edited: '}</span>
-                            <span className="font-semibold text-text/80">{formattedLastEditedDate}</span>
-                          </div>
+
+                          {item.state.syncStatus === 'synced' && (
+                            <span title={(appLanguage === 'ms' ? 'Disunting: ' : 'Edited: ') + formattedLastEditedDate}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                              <Check className="h-3 w-3" /> {appLanguage === 'ms' ? 'Disegerakkan' : 'Synced'}
+                            </span>
+                          )}
                         </div>
 
-                        {item.state.syncStatus && (
+                        {item.state.syncStatus && item.state.syncStatus !== 'synced' && (
                           <div className="w-full pt-2 mt-1.5 border-t border-dashed border-gray-100/80 flex items-start justify-between bg-gray-50/50 -mx-3 -mb-3 px-3 py-2 rounded-b-xl">
                             <div className="text-[9.5px] flex items-center">
                               {item.state.syncStatus === 'saved_locally' && <span className="text-gray-500 font-medium">Saved locally</span>}
@@ -2053,7 +2082,6 @@ export function HistoryView() {
     Sent — awaiting verification
   </span>
 )}
-                              {item.state.syncStatus === 'synced' && <span className="text-emerald-600 font-bold flex items-center"><Check className="w-2.5 h-2.5 mr-1"/> Synced</span>}
                               {item.state.syncStatus === 'failed' && (
                                 <button 
                                   type="button"
@@ -2666,29 +2694,7 @@ export function HistoryView() {
                         <div className="mt-0.5"><span className="font-semibold text-gray-500">ID:</span> <span className="font-mono text-[10.5px] font-semibold text-text/80 bg-gray-55 px-1 rounded">{item.orderId}</span></div>
                       )}
 
-                      {item.link && (
-                        <div className="w-full pt-1">
-                          <span className="font-semibold text-gray-500">Link:</span>{' '}
-                          <div className="flex flex-col gap-0.5">
-                            {item.link
-                              .split(/[\n,]+/)
-                              .filter(Boolean)
-                              .map((lnk: string, lIdx: number) => (
-                                <a
-                                  key={lIdx}
-                                  href={lnk.trim()}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-blue-500 hover:underline font-medium truncate inline-block max-w-[200px] sm:max-w-[300px] text-[10.5px]"
-                                  onClick={(e) => e.stopPropagation()}
-                                  title={lnk.trim()}
-                                >
-                                  {lnk.trim()}
-                                </a>
-                              ))}
-                          </div>
-                        </div>
-                      )}
+                      {item.link && <OrderCardDocuments value={item.link} />}
                     </div>
 
                     <div className="w-full pt-1.5 mt-1 border-t border-gray-100/65 flex items-center justify-between">

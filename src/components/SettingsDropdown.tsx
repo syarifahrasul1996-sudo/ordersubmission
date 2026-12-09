@@ -71,11 +71,9 @@ export function SettingsDropdown() {
   const contactIssues = useMemo(() => {
     // Generating a quote also creates history, but it isn't an entered order.
     const orders = history.filter(({ state: entry }) =>
-      entry && !entry.isDeleted && (
-        entry.syncStatus === 'synced' ||
-        (String(entry.customerOrder || '').trim() &&
-          (String(entry.customerDue || '').trim() || Number(entry.dueTimestamp) > 0))
-      )
+      entry && !entry.isDeleted &&
+      String(entry.customerOrder || '').trim() &&
+      String(entry.customerDue || '').trim()
     );
     return reconcileOrdersByUniqueId(orders).flatMap(item => {
       const phone = item.state?.customerPhone || item.state?.phone || '';
