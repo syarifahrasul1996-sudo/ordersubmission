@@ -432,7 +432,7 @@ export function HomeView({ analysisIncome }: { analysisIncome?: AnalysisIncomeBy
         </div>
 
         {/* Urgency selector strip */}
-        <div role="group" aria-label={appLanguage === 'ms' ? 'Tapis anggaran mengikut pakej' : 'Filter estimates by package'} className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+        <div role="group" aria-label={appLanguage === 'ms' ? 'Tapis anggaran mengikut pakej' : 'Filter estimates by package'} className="grid grid-cols-3 gap-1.5">
           {urgencyOptions.map(opt => {
             const isSelected = calcUrgency === opt.id;
             let activeBg = "bg-primary text-white shadow-sm";
