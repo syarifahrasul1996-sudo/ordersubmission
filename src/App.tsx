@@ -58,7 +58,7 @@ function AppContent() {
   const currentView = (viewStack && viewStack.length > 0) ? viewStack[viewStack.length - 1] : 'home';
 
   return (
-    <div className="flex justify-center w-full select-none bg-[#F2F2F7] dark:bg-[#000000] h-[100dvh] overflow-hidden md:h-auto md:min-h-screen md:overflow-visible">
+    <div className="fixed inset-x-0 top-0 md:static flex justify-center w-full select-none bg-[#F2F2F7] dark:bg-[#000000] h-[100dvh] overflow-hidden md:h-auto md:min-h-screen md:overflow-visible">
       <div className="w-full md:max-w-4xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl md:flex-row bg-background h-full md:h-auto md:min-h-screen flex flex-col relative md:shadow-2xl overflow-hidden md:overflow-visible text-base md:border-x md:border-gray-200 dark:md:border-zinc-800">
         
         <div className="hidden md:flex flex-col w-64 lg:w-72 bg-surface border-r border-gray-100 dark:border-zinc-800 shrink-0 md:sticky md:top-0 md:h-screen md:self-start md:overflow-y-auto z-10">
@@ -68,7 +68,7 @@ function AppContent() {
         <div className="flex-1 flex flex-col h-full md:h-auto md:min-h-screen md:min-w-0 overflow-hidden md:overflow-visible relative w-full bg-gray-50/50 dark:bg-black/20">
           <Header />
           
-          <main className="flex-1 overflow-y-auto md:overflow-visible overflow-x-hidden md:overflow-x-clip relative flex justify-center">
+          <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-none md:overscroll-auto md:overflow-visible overflow-x-hidden md:overflow-x-clip relative flex justify-center">
             <div className="w-full max-w-4xl min-h-full relative">
               <ViewSection id="view-home" active={currentView === 'home'}>
                 <HomeView analysisIncome={analysisIncome} />
@@ -117,7 +117,7 @@ function AppContent() {
           </main>
 
           <FloatingControls />
-          <div className="md:hidden">
+          <div className="shrink-0 z-40 md:hidden">
             <BottomNavigation />
           </div>
         </div>

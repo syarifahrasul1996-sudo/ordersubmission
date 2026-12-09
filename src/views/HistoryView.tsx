@@ -1473,7 +1473,7 @@ export function HistoryView() {
 
   return (
     <div
-      className="flex flex-col bg-background w-full min-h-screen pb-[calc(env(safe-area-inset-bottom)+8rem)] overscroll-y-contain"
+      className="flex flex-col bg-background w-full md:min-h-screen pb-4 md:pb-32"
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}

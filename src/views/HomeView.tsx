@@ -196,7 +196,7 @@ export function HomeView({ analysisIncome }: { analysisIncome?: AnalysisIncomeBy
   };
 
   return (
-    <div className="flex flex-col p-2.5 sm:p-3.5 space-y-2 pb-[calc(env(safe-area-inset-bottom)+4.75rem)] animate-fade-in">
+    <div className="flex flex-col p-2.5 sm:p-3.5 space-y-2 pb-4 md:pb-[4.75rem] animate-fade-in">
       
       {/* 1. Header & Welcome Area */}
       <div className="flex items-baseline justify-between px-0.5">
