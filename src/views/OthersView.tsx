@@ -54,6 +54,7 @@ export function OthersView() {
   const [pendingResources, setPendingResources] = useState<(OrderShortcuts & { directory: string }) | null>(null);
   const [resourceError, setResourceError] = useState(false);
   const [builtInDirectory, setBuiltInDirectory] = useState('');
+  const [builtInOrderLists, setBuiltInOrderLists] = useState<OrderShortcuts>(() => readOrderShortcuts(null));
   const directoryHref = builtInDirectory || directory;
   const isOthersVisible = viewStack[viewStack.length - 1] === 'others';
   useEffect(() => {
@@ -65,6 +66,7 @@ export function OthersView() {
       .then(result => {
         if (!cancelled && result.status === 'success' && typeof result.url === 'string') {
           setBuiltInDirectory(directoryUrl(result.url));
+          setBuiltInOrderLists(readOrderShortcuts(result.orderShortcuts));
         }
       })
       .catch(() => { /* Keep any existing device shortcut as a fallback. */ });
@@ -114,9 +116,10 @@ export function OthersView() {
   const shortcutsByYear = ['2024', '2025', '2026', '2027'].flatMap(y => {
     const configured = annualSheets.find(s => s.year === y)?.spreadsheetId?.trim();
     // Older defaults used the same 2026 workbook as a placeholder for every year.
-    const id = resources.years[y] || (configured !== DEFAULT_SPREADSHEET_ID || y === '2026' ? configured : '') || '';
+    const id = builtInOrderLists.years[y] || resources.years[y] || (configured !== DEFAULT_SPREADSHEET_ID || y === '2026' ? configured : '') || '';
     return id ? [{ year: y, id }] : [];
   });
+  const availableScript = builtInOrderLists.script || resources.script;
   const saveResources = () => {
     if (!pendingResources) return;
     const next = { years: { ...resources.years, ...pendingResources.years }, script: pendingResources.script || resources.script };
@@ -295,11 +298,10 @@ export function OthersView() {
 
       <section className={card + ' divide-y divide-gray-200/60 dark:divide-zinc-800'}>
         {shortcutsByYear.length > 0 && (
-          <details className="group">
-            <summary className={row + ' cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>
-              <Database className="h-4 w-4 text-primary" /> {ms ? 'Order List Ikut Tahun' : 'Order Lists by Year'}
-              <ChevronRight className="ml-auto h-4 w-4 text-subtext group-open:rotate-90" />
-            </summary>
+          <div>
+            <h2 className={row}>
+              <Database className="h-4 w-4 text-primary" /> Order List 2024–2027
+            </h2>
             <div className="grid grid-cols-2 gap-2 px-2 pb-3">
               {shortcutsByYear.map(s => (
                 <a key={s.year} href={getSpreadsheetUrl(s.id)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-background px-3 text-xs font-bold text-primary">
@@ -307,10 +309,10 @@ export function OthersView() {
                 </a>
               ))}
             </div>
-          </details>
+          </div>
         )}
-        {resources.script && (
-          <a className={row} href={`https://script.google.com/home/projects/${resources.script}/edit`} target="_blank" rel="noopener noreferrer">
+        {availableScript && (
+          <a className={row} href={`https://script.google.com/home/projects/${availableScript}/edit`} target="_blank" rel="noopener noreferrer">
             <FolderOpen className="h-4 w-4 text-primary" /> {ms ? 'Apps Script Penyelarasan' : 'Order Sync Apps Script'}
             <ExternalLink className="ml-auto h-4 w-4 text-subtext" />
           </a>

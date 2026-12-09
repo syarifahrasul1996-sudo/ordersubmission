@@ -41,7 +41,6 @@ interface AppContextType {
   setGeneratedMessages: (msgs: string[]) => void;
   history: OrderHistoryItem[];
   setHistory: React.Dispatch<React.SetStateAction<OrderHistoryItem[]>>;
-  saveOrderToHistory: (messages: string[]) => void;
   updateOrderHistoryState: (updates: Partial<AppState>) => void;
   updateSpecificHistoryItem: (id: string, updates: Partial<AppState>) => void;
   deleteOrderFromHistory: (id: string, extraBlacklistIds?: string[]) => void;
@@ -51,7 +50,7 @@ interface AppContextType {
   clearHistory: () => void;
   loadOrder: (item: OrderHistoryItem) => void;
   drafts: OrderHistoryItem[];
-  saveAsDraft: () => void;
+  saveAsDraft: (updates?: Partial<AppState>, messages?: string[]) => boolean;
   deleteDraft: (id: string) => void;
   loadDraft: (item: OrderHistoryItem) => void;
   theme: 'light' | 'dark';
@@ -1447,41 +1446,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const toggleTheme = () => setTheme(t => t === 'light' ? 'dark' : 'light');
   const toggleLanguage = () => setAppLanguage(l => l === 'ms' ? 'en' : 'ms');
 
-  const saveOrderToHistory = (messages: string[]) => {
-    let currentId = state.historyId;
-    let currentTimestamp = state.timestamp;
-    
-    if (!currentId) {
-      currentTimestamp = Date.now();
-      currentId = currentTimestamp.toString();
-    }
-    
-    const modifiedAt = Date.now();
-    const finalState = {
-      ...state,
-      historyId: currentId,
-      timestamp: currentTimestamp,
-      lastModifiedLocally: modifiedAt,
-    };
-    
-    const newItem: OrderHistoryItem = {
-      id: currentId,
-      timestamp: currentTimestamp!,
-      state: { ...finalState, syncStatus: 'saved_locally', lastModifiedLocally: modifiedAt },
-      messages: [...messages]
-    };
-    
-    setHistory(prev => {
-      const exists = prev.find(item => item.id === currentId);
-      if (exists) {
-        return deduplicateHistoryList(prev.map(item => item.id === currentId ? newItem : item));
-      }
-      return deduplicateHistoryList([newItem, ...prev]);
-    });
-    
-    setState(finalState);
-  };
-  
   const updateOrderHistoryState = (updates: Partial<AppState>) => {
     setState(prev => {
       const previousHistoryId = prev.historyId;
@@ -1689,31 +1653,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  const saveAsDraft = () => {
-    // If this is a real order (not starting with 'draft_' or already present in history), do not save it as a draft
+  const saveAsDraft = (updates: Partial<AppState> = {}, messages?: string[]) => {
+    // Generate/copy and incomplete forms stay local. Never convert a saved order to a draft.
     if (state.historyId && (!state.historyId.startsWith('draft_') || history.some(item => item.id === state.historyId))) {
-      return;
+      return false;
     }
 
     const draftId = state.historyId || `draft_${Date.now()}`;
-    const timestamp = state.timestamp || Date.now();
-    
-    const draftItem: OrderHistoryItem = {
-      id: draftId,
-      timestamp,
-      state: { ...state, historyId: draftId, timestamp },
-      messages: []
-    };
-    
+    const timestamp = updates.timestamp || state.timestamp || Date.now();
+    const snapshot = { ...state, ...updates, historyId: draftId, timestamp };
     setDrafts(prev => {
-      const exists = prev.find(d => d.id === draftId);
-      if (exists) {
-        return prev.map(d => d.id === draftId ? draftItem : d);
-      }
-      return [draftItem, ...prev];
+      const previous = prev.find(draft => draft.id === draftId);
+      const draftItem: OrderHistoryItem = {
+        id: draftId,
+        timestamp,
+        state: snapshot,
+        messages: messages ? [...messages] : previous?.messages || [],
+      };
+      return previous ? prev.map(draft => draft.id === draftId ? draftItem : draft) : [draftItem, ...prev];
     });
-    
-    setState(prev => ({ ...prev, historyId: draftId, timestamp }));
+    setState(prev => ({ ...prev, ...updates, historyId: draftId, timestamp }));
+    return true;
   };
 
   const deleteDraft = (id: string) => {
@@ -1861,7 +1821,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useBackgroundSync(setHistory, deletedOrderIds);
 
   return (
-    <AppContext.Provider value={{ state, setState, viewStack, notificationOrder, openNotificationOrder, clearNotificationOrder, pushView, changeTab, startNewOrder, popView, goHome, reset, resetOrderForm, generatedMessages, setGeneratedMessages, history, setHistory, saveOrderToHistory, updateOrderHistoryState, updateSpecificHistoryItem, deleteOrderFromHistory, deleteLocalOrderFromHistory, restoreOrderFromHistory, permanentlyDeleteOrderFromHistory, clearHistory, loadOrder, drafts, saveAsDraft, deleteDraft, loadDraft, theme, toggleTheme, appLanguage, toggleLanguage, isOnline, isSyncing, queueSize, lastSyncTime, syncOfflineQueue, addToOfflineQueue, deletedOrderIds, historyDeliveryFilter, setHistoryDeliveryFilter, historyPendingTimeFilter, setHistoryPendingTimeFilter, remoteReminders, recentSyncedAlerts, incomingAlertToast, dismissIncomingAlertToast, syncedDevicesCount, syncedDevices, sharedReadNotificationIds, isSyncingNotifications, lastNotificationSyncAt, markNotificationsRead, syncAllDevicesNotifications }}>
+    <AppContext.Provider value={{ state, setState, viewStack, notificationOrder, openNotificationOrder, clearNotificationOrder, pushView, changeTab, startNewOrder, popView, goHome, reset, resetOrderForm, generatedMessages, setGeneratedMessages, history, setHistory, updateOrderHistoryState, updateSpecificHistoryItem, deleteOrderFromHistory, deleteLocalOrderFromHistory, restoreOrderFromHistory, permanentlyDeleteOrderFromHistory, clearHistory, loadOrder, drafts, saveAsDraft, deleteDraft, loadDraft, theme, toggleTheme, appLanguage, toggleLanguage, isOnline, isSyncing, queueSize, lastSyncTime, syncOfflineQueue, addToOfflineQueue, deletedOrderIds, historyDeliveryFilter, setHistoryDeliveryFilter, historyPendingTimeFilter, setHistoryPendingTimeFilter, remoteReminders, recentSyncedAlerts, incomingAlertToast, dismissIncomingAlertToast, syncedDevicesCount, syncedDevices, sharedReadNotificationIds, isSyncingNotifications, lastNotificationSyncAt, markNotificationsRead, syncAllDevicesNotifications }}>
       {children}
     </AppContext.Provider>
   );

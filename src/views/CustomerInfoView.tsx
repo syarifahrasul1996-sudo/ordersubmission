@@ -232,6 +232,7 @@ export function CustomerInfoView() {
   const [showResumeBanner, setShowResumeBanner] = useState(false);
   const [hasSubmittedAttempt, setHasSubmittedAttempt] = useState(false);
   const isInitializingRef = useRef(true);
+  const adoptingDraftRef = useRef(false);
   const isSubmittedRef = useRef(false);
 
   const clearAllFields = () => {
@@ -275,6 +276,13 @@ export function CustomerInfoView() {
       isSubmittedRef.current = false;
       setSaved(false);
       setShowResumeBanner(false);
+      return;
+    }
+
+    // Giving this already-open form its first draft ID should not clear validation or user input.
+    if (adoptingDraftRef.current && state.historyId?.startsWith('draft_')) {
+      adoptingDraftRef.current = false;
+      isInitializingRef.current = false;
       return;
     }
 
@@ -393,10 +401,8 @@ export function CustomerInfoView() {
     return { mainType: parseMainType(trimmed), isEditMode: isEditOrderValue(trimmed) };
   };
 
-  const syncStateAndSave = (isDraftSave = false) => {
-    // Sync state one last time before saving
-    setState(prev => ({
-      ...prev,
+  const saveCustomerDraft = () => {
+    const savedDraft = contextSaveAsDraft({
       customerName: name,
       customerPhone: phone,
       customerOrder: order,
@@ -407,34 +413,27 @@ export function CustomerInfoView() {
       customerJenis: jenis,
       customerDue: due,
       customerDueManual: dueManual,
-      dueTimestamp: dueTimestamp,
+      dueTimestamp,
       customerInfo: info,
       orderLink: link,
       googleSheetLink: link,
-      orderId: orderId,
-      price: price ? parseFloat(price) : undefined,
-    }));
-    
-    if (isDraftSave) {
-        // Only save draft if it's a transient draft, NOT a completed order in local history or remote search result
-        const isRealOrder = state.historyId && (!state.historyId.startsWith('draft_') || history?.some(item => item.id === state.historyId));
-        if (!isRealOrder) {
-          contextSaveAsDraft();
-          showToastMessage(appLanguage === 'ms' ? 'Draf disimpan secara lokal!' : 'Draft saved locally!');
-        }
+      orderId,
+      price: price.trim() && Number.isFinite(Number(price)) ? Number(price) : undefined,
+    });
+    if (savedDraft) {
+      if (!state.historyId) adoptingDraftRef.current = true;
+      showToastMessage(appLanguage === 'ms' ? 'Draf disimpan pada peranti ini.' : 'Draft saved on this device.');
     }
   };
 
-  const handleSaveDraft = () => {
-    syncStateAndSave(true);
-  };
+  const handleSaveDraft = saveCustomerDraft;
 
   // Debounced Auto-Save
   useEffect(() => {
     const hasTypedContent = Boolean(name.trim() || phone.trim() || info.trim() || link.trim() || price.trim());
     if (isActive && !isInitializingRef.current && !isSubmittedRef.current && !saved && !showResumeBanner && hasTypedContent) {
       const timer = setTimeout(() => {
-        syncStateAndSave(true);
+        saveCustomerDraft();
       }, 5000); 
       return () => clearTimeout(timer);
     }
@@ -632,6 +631,7 @@ export function CustomerInfoView() {
   const handleSaveInfo = async () => {
     setHasSubmittedAttempt(true);
     if (!jenis) {
+      saveCustomerDraft();
       setErrorMsg(appLanguage === 'ms' ? 'Sila pilih tahap urgensi.' : 'Please select an urgency level.');
       const el = document.getElementById('order-urgency');
       el?.focus();
@@ -643,6 +643,7 @@ export function CustomerInfoView() {
     const isPriceMissing = !trimmedPrice || Number.isNaN(numericPrice) || numericPrice < 0;
 
     if (!name.trim() || !phone.trim() || isPriceMissing) {
+      saveCustomerDraft();
       if (name.trim() && phone.trim() && isPriceMissing) {
         setErrorMsg(appLanguage === 'ms' ? 'Sila isi ruangan Harga (RM).' : 'Please fill the Price (RM) field.');
       } else {
@@ -661,6 +662,7 @@ export function CustomerInfoView() {
     
     const { timestamp: parsedTimestamp, date: targetDate } = parseDateStringToTimestamp(due, 0);
     if (!parsedTimestamp) {
+      saveCustomerDraft();
       setErrorMsg(appLanguage === 'ms' ? 'Sila masukkan tarikh siap yang sah.' : 'Please enter a valid due date.');
       const el = document.getElementById('order-due');
       el?.focus();
@@ -668,9 +670,7 @@ export function CustomerInfoView() {
       return;
     }
 
-    if (state.historyId) {
-      deleteDraft(state.historyId);
-    }
+    const convertingDraftId = state.historyId?.startsWith('draft_') ? state.historyId : undefined;
 
     const orderYear = String(targetDate.getFullYear());
     const resolvedSpreadsheetId = resolveSpreadsheetIdForYear(
@@ -779,6 +779,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
       scriptUrl: resolvedWebhookUrl,
       syncStatus: 'syncing',
     });
+    if (convertingDraftId) deleteDraft(convertingDraftId);
 
     setDueTimestamp(parsedTimestamp);
     setErrorMsg('');
