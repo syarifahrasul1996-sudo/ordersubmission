@@ -130,6 +130,7 @@ export function HomeView({ analysisIncome }: { analysisIncome?: AnalysisIncomeBy
   };
 
   const urgencyOptions = [
+    { id: 'all', label: appLanguage === 'ms' ? 'Semua Pakej' : 'All Packages' },
     { id: 'bajet', label: RESUME_BUDGET_LABEL },
     { id: 'normal', label: appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent' },
     { id: 'semi', label: 'Semi Urgent' },
@@ -431,25 +432,28 @@ export function HomeView({ analysisIncome }: { analysisIncome?: AnalysisIncomeBy
         </div>
 
         {/* Urgency selector strip */}
-        <div className="grid grid-cols-3 sm:grid-cols-5 p-0.5 bg-gray-100/80 dark:bg-zinc-900/60 rounded-xl gap-0.5 shadow-inner">
+        <div role="group" aria-label={appLanguage === 'ms' ? 'Tapis anggaran mengikut pakej' : 'Filter estimates by package'} className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
           {urgencyOptions.map(opt => {
             const isSelected = calcUrgency === opt.id;
-            let activeBg = "bg-white text-text shadow-sm";
+            let activeBg = "bg-primary text-white shadow-sm";
             if (isSelected) {
               if (opt.id === 'super') activeBg = "bg-rose-600 text-white shadow-sm";
               else if (opt.id === 'urgent') activeBg = "bg-orange-600 text-white shadow-sm";
               else if (opt.id === 'semi') activeBg = "bg-amber-600 text-white shadow-sm";
-              else activeBg = "bg-emerald-600 text-white shadow-sm";
+              else if (opt.id === 'bajet') activeBg = "bg-violet-700 text-white shadow-sm";
+              else if (opt.id !== 'all') activeBg = "bg-emerald-600 text-white shadow-sm";
             }
             return (
               <button
                 key={opt.id}
-                onClick={() => setCalcUrgency(prev => prev === opt.id ? 'all' : opt.id)}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => setCalcUrgency(opt.id)}
                 className={cn(
-                  "py-1 px-0.5 rounded-lg font-black text-[9px] min-[360px]:text-[10px] sm:text-xs leading-tight transition-all cursor-pointer text-center flex items-center justify-center min-h-[30px]",
+                  "min-h-[44px] rounded-lg border border-transparent px-2 py-1.5 text-[11px] font-bold leading-tight transition-colors cursor-pointer text-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                   isSelected 
                     ? activeBg 
-                    : "text-subtext hover:bg-white/40 dark:hover:bg-zinc-800/40"
+                    : "bg-surface text-text border-gray-200/80 dark:border-zinc-700 hover:border-primary/40"
                 )}
               >
                 {opt.label}
@@ -493,13 +497,16 @@ export function HomeView({ analysisIncome }: { analysisIncome?: AnalysisIncomeBy
             className="w-full pt-8 pb-3.5 px-3 pr-10 rounded-xl bg-white dark:bg-[#1C1C1E] border border-gray-100 dark:border-zinc-800/80 shadow-inner text-[11px] text-text font-medium leading-relaxed min-h-[44px] select-text font-sans space-y-2.5"
           >
             {eta.split('\n').filter(Boolean).map((line, index) => (
-              <div key={index}>{line}</div>
+              <div key={index} className="[overflow-wrap:anywhere] pr-1">
+                <span className="font-bold">{line.slice(0, line.indexOf(':') + 1)}</span>{line.slice(line.indexOf(':') + 1)}
+              </div>
             ))}
           </div>
           <button 
             onClick={handleCopy}
             className="absolute top-1.5 right-1.5 w-6 h-6 bg-surface hover:bg-gray-200 border border-gray-100 dark:border-zinc-800 rounded-full flex items-center justify-center text-primary shadow-sm active:scale-90 transition-all cursor-pointer"
-            title="Copy"
+            title={appLanguage === 'ms' ? 'Salin anggaran' : 'Copy estimates'}
+            aria-label={appLanguage === 'ms' ? 'Salin anggaran' : 'Copy estimates'}
           >
             {copied ? <Check className="w-3 text-emerald-500" /> : <Copy className="w-3" />}
           </button>

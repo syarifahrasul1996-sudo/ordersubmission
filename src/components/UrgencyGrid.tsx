@@ -1,4 +1,4 @@
-import { RESUME_BASE_PRICES, RESUME_BUDGET_HOURS, RESUME_BUDGET_LABEL, resumeTier } from '../utils/resumePricing';
+import { RESUME_BUDGET_HOURS, RESUME_BUDGET_LABEL } from '../utils/resumePricing';
 import React from 'react';
 import { cn } from '../cn';
 import { useAppContext } from '../AppContext';
@@ -62,7 +62,6 @@ export function UrgencyGrid({ mode }: UrgencyGridProps) {
     <div className="grid grid-cols-2 gap-2 sm:gap-2.5" role="radiogroup">
       {options.map(opt => {
         const isSelected = state.urgency === opt.id;
-        const tier = mode === 'new' ? resumeTier(opt.id) : undefined;
         let bgClass = "bg-surface text-text hover:bg-gray-200/50 dark:hover:bg-gray-800/40";
         let shadowClass = "";
         
@@ -76,6 +75,9 @@ export function UrgencyGrid({ mode }: UrgencyGridProps) {
           } else if (opt.id === 'semi') {
             bgClass = "bg-semi text-white";
             shadowClass = "shadow-[0_6px_14px_-3px_rgba(217,119,6,0.4)]";
+          } else if (opt.id === 'bajet') {
+            bgClass = "bg-violet-700 text-white";
+            shadowClass = "shadow-[0_6px_14px_-3px_rgba(109,40,217,0.4)]";
           } else {
             bgClass = "bg-noturgent text-white";
             shadowClass = "shadow-[0_6px_14px_-3px_rgba(5,150,105,0.4)]";
@@ -97,7 +99,7 @@ export function UrgencyGrid({ mode }: UrgencyGridProps) {
             )}
           >
             <span className="font-black text-sm sm:text-base leading-tight">{opt.l}</span>
-            <span className="text-[10px] sm:text-[10px] font-black opacity-60 uppercase tracking-tight mt-0.5">{tier ? `RM${RESUME_BASE_PRICES[tier]} · ` : ''}{opt.s}</span>
+            <span className="text-[10px] sm:text-[10px] font-black opacity-60 uppercase tracking-tight mt-0.5">{opt.s}</span>
           </button>
         )
       })}

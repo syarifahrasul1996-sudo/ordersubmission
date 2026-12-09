@@ -1509,7 +1509,9 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
             {(() => {
               let selectColorClass = "border-gray-100/50";
               const v = (jenis || '').toLowerCase();
-              if (v.includes('super')) {
+              if (v === 'resume bajet') {
+                selectColorClass = "border-violet-600 focus:border-violet-600 focus:ring-violet-500/20 text-violet-700 dark:text-violet-300 font-black bg-violet-500/5 dark:bg-violet-500/10 ml-0";
+              } else if (v.includes('super')) {
                 selectColorClass = "border-super focus:border-super focus:ring-super/20 text-super font-black bg-super/5 dark:bg-super/10 ml-0";
               } else if (v.includes('semi')) {
                 selectColorClass = "border-semi focus:border-semi focus:ring-semi/20 text-semi font-black bg-semi/5 dark:bg-semi/10 ml-0";
@@ -1534,7 +1536,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
                   )} 
                 >
                   <option value="" disabled>{appLanguage === 'ms' ? 'Pilih tahap urgensi' : 'Select an urgency level'}</option>
-                  {order === 'Resume' && <option value={RESUME_BUDGET_LABEL}>{RESUME_BUDGET_LABEL} · RM10 · {appLanguage === 'ms' ? '7 hari' : '7 days'}</option>}
+                  {order === 'Resume' && <option value={RESUME_BUDGET_LABEL}>{RESUME_BUDGET_LABEL} · {appLanguage === 'ms' ? '7 hari' : '7 days'}</option>}
                   <option className="text-text font-normal bg-surface" value="Tak Urgent">{appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent'}</option>
                   <option className="text-text font-normal bg-surface" value="Semi Urgent">Semi Urgent</option>
                   <option className="text-text font-normal bg-surface" value="Urgent">Urgent</option>

@@ -1913,8 +1913,8 @@ export function HistoryView() {
                               <span key="bahasa" className="font-medium text-text">{item.state.customerBahasa}</span>
                             ) : null,
                             item.state?.customerJenis ? (() => {
-                              if (hasResumeBudgetMarker(item.state.customerAddOn)) return <span key="jenis" className="text-noturgent font-bold">{RESUME_BUDGET_LABEL}</span>;
-                              const val = String(item.state.customerJenis).toLowerCase();
+                              const val = String(item.state.customerJenis).toLowerCase().trim();
+                              if (val === 'resume bajet' || hasResumeBudgetMarker(item.state.customerAddOn)) return <span key="jenis" className="text-violet-700 dark:text-violet-300 font-bold">{RESUME_BUDGET_LABEL}</span>;
                               let bColor = "text-gray-500 font-medium";
                               let displayVal = item.state.customerJenis;
                               if (val.includes('super')) { bColor = "text-super font-bold"; displayVal = "Super Urgent"; }
