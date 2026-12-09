@@ -5,9 +5,10 @@ import { useAppContext } from '../AppContext';
 
 interface UrgencyGridProps {
   mode: 'new' | 'edit' | 'surat' | 'lain-lain';
+  compact?: boolean;
 }
 
-export function UrgencyGrid({ mode }: UrgencyGridProps) {
+export function UrgencyGrid({ mode, compact = false }: UrgencyGridProps) {
   const { state, setState, appLanguage } = useAppContext();
 
   const handleSelect = (urgency: string, hours: number, subType?: string) => {
@@ -59,7 +60,7 @@ export function UrgencyGrid({ mode }: UrgencyGridProps) {
   const options = configs[mode];
 
   return (
-    <div className="grid grid-cols-2 gap-2 sm:gap-2.5" role="radiogroup">
+    <div className={cn("grid gap-2 sm:gap-2.5", compact ? "grid-cols-3" : "grid-cols-2")} role="radiogroup">
       {options.map(opt => {
         const isSelected = state.urgency === opt.id;
         let bgClass = "bg-surface text-text hover:bg-gray-200/50 dark:hover:bg-gray-800/40";
@@ -92,13 +93,14 @@ export function UrgencyGrid({ mode }: UrgencyGridProps) {
             aria-checked={isSelected}
             onClick={() => handleSelect(opt.id, opt.h)}
             className={cn(
-              "h-[58px] sm:h-[62px] rounded-[14px] flex flex-col items-center justify-center transition-all active:scale-[0.98]",
+              "rounded-[14px] flex flex-col items-center justify-center transition-all active:scale-[0.98] text-center",
+              compact ? "min-h-12 px-1 py-1" : "h-[58px] sm:h-[62px]",
               bgClass,
               opt.id === 'bajet' && 'col-span-2',
               shadowClass
             )}
           >
-            <span className="font-black text-sm sm:text-base leading-tight">{opt.l}</span>
+            <span className={cn("font-black leading-tight", compact ? "text-xs sm:text-sm" : "text-sm sm:text-base")}>{opt.l}</span>
             <span className="text-[10px] sm:text-[10px] font-black opacity-60 uppercase tracking-tight mt-0.5">{opt.s}</span>
           </button>
         )

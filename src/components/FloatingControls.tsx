@@ -9,6 +9,7 @@ export function FloatingControls() {
   
   const formViews = ['resume-type', 'resume-form-fields', 'general-form'];
   if (!formViews.includes(currentView)) return null;
+  const compactResumeForm = currentView === 'resume-form-fields';
 
   let isReady = !!state.urgency && (state.isEditMode || state.mainType !== 'Resume' || (state.resumeLangs || []).length > 0);
   if (state.mainType === 'Lain-lain' && !String(state.customDoc || '').trim()) {
@@ -16,7 +17,7 @@ export function FloatingControls() {
   }
 
   return (
-    <div className="fixed md:sticky bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] md:bottom-4 left-4 right-4 md:left-auto md:right-auto md:mx-5 md:mt-auto bg-white/95 backdrop-blur-2xl border border-gray-100 p-3 flex gap-2 sm:gap-3 z-[60] transition-all duration-300 rounded-[20px] shadow-[0_8px_30px_rgba(0,0,0,0.12)]">
+    <div className={compactResumeForm ? "shrink-0 mx-3 mb-[calc(env(safe-area-inset-bottom)+0.5rem)] md:mx-5 md:sticky md:bottom-4 bg-white/95 dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 p-2 flex gap-2 z-[60] rounded-[20px] shadow-sm" : "fixed md:sticky bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] md:bottom-4 left-4 right-4 md:left-auto md:right-auto md:mx-5 md:mt-auto bg-white/95 backdrop-blur-2xl border border-gray-100 p-3 flex gap-2 sm:gap-3 z-[60] transition-all duration-300 rounded-[20px] shadow-[0_8px_30px_rgba(0,0,0,0.12)]"}>
       <button 
         onClick={() => setState(prev => ({ ...prev, extraHours: Math.max(0, prev.extraHours - 1) }))}
         className="w-12 h-12 sm:w-14 sm:h-14 bg-surface active:bg-gray-200 text-text font-black rounded-[14px] flex items-center justify-center active:scale-95 shadow-sm transition-transform"
