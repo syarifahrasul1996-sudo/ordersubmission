@@ -68,12 +68,21 @@ export function SettingsDropdown() {
   } = useAppContext();
 
   const [showContactIssues, setShowContactIssues] = useState(false);
-  const contactIssues = useMemo(() => reconcileOrdersByUniqueId(history).flatMap(item => {
-    if (item.state?.isDeleted) return [];
-    const phone = item.state?.customerPhone || item.state?.phone || '';
-    const issue = contactIssue(phone);
-    return issue ? [{ item, phone, issue }] : [];
-  }), [history]);
+  const contactIssues = useMemo(() => {
+    // Generating a quote also creates history, but it isn't an entered order.
+    const orders = history.filter(({ state: entry }) =>
+      entry && !entry.isDeleted && (
+        entry.syncStatus === 'synced' ||
+        (String(entry.customerOrder || '').trim() &&
+          (String(entry.customerDue || '').trim() || Number(entry.dueTimestamp) > 0))
+      )
+    );
+    return reconcileOrdersByUniqueId(orders).flatMap(item => {
+      const phone = item.state?.customerPhone || item.state?.phone || '';
+      const issue = contactIssue(phone);
+      return issue ? [{ item, phone, issue }] : [];
+    });
+  }, [history]);
 
   const [isOpen, setIsOpen] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState(() => getCurrentFirebaseUser());
