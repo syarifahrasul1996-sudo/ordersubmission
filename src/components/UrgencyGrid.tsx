@@ -1,3 +1,4 @@
+import { RESUME_BASE_PRICES, RESUME_BUDGET_HOURS, RESUME_BUDGET_LABEL, resumeTier } from '../utils/resumePricing';
 import React from 'react';
 import { cn } from '../cn';
 import { useAppContext } from '../AppContext';
@@ -50,7 +51,7 @@ export function UrgencyGrid({ mode }: UrgencyGridProps) {
   }
 
   const configs = {
-    new: [ {id:'super', h:2, l:'Super', s: appLanguage === 'ms' ? '2 Jam' : '2 Hours'}, {id:'urgent', h:24, l:'Urgent', s: appLanguage === 'ms' ? '24 Jam' : '24 Hours'}, {id:'semi', h:48, l:'Semi', s: appLanguage === 'ms' ? '2 Hari' : '2 Days'}, {id:'noturgent', h:72, l: appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent', s: appLanguage === 'ms' ? '3 Hari' : '3 Days'} ],
+    new: [ {id:'super', h:2, l:'Super Urgent', s: appLanguage === 'ms' ? '2 Jam' : '2 Hours'}, {id:'urgent', h:24, l:'Urgent', s: appLanguage === 'ms' ? '24 Jam' : '24 Hours'}, {id:'semi', h:48, l:'Semi Urgent', s: appLanguage === 'ms' ? '2 Hari' : '2 Days'}, {id:'noturgent', h:72, l: appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent', s: appLanguage === 'ms' ? '3 Hari' : '3 Days'}, {id:'bajet', h:RESUME_BUDGET_HOURS, l:RESUME_BUDGET_LABEL, s:appLanguage === 'ms' ? '7 Hari' : '7 Days'} ],
     surat: [ {id:'super', h:1, l:'Super', s: appLanguage === 'ms' ? '1 Jam' : '1 Hour'}, {id:'urgent', h:24, l:'Urgent', s: appLanguage === 'ms' ? '24 Jam' : '24 Hours'}, {id:'semi', h:48, l:'Semi', s: appLanguage === 'ms' ? '2 Hari' : '2 Days'}, {id:'noturgent', h:72, l: appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent', s: appLanguage === 'ms' ? '3 Hari' : '3 Days'} ],
     'lain-lain': [ {id:'super', h:1, l:'Super', s: appLanguage === 'ms' ? '1 Jam' : '1 Hour'}, {id:'urgent', h:24, l:'Urgent', s: appLanguage === 'ms' ? '24 Jam' : '24 Hours'}, {id:'semi', h:48, l:'Semi', s: appLanguage === 'ms' ? '2 Hari' : '2 Days'}, {id:'noturgent', h:72, l: appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent', s: appLanguage === 'ms' ? '3 Hari' : '3 Days'} ]
   };
@@ -61,6 +62,7 @@ export function UrgencyGrid({ mode }: UrgencyGridProps) {
     <div className="grid grid-cols-2 gap-2 sm:gap-2.5" role="radiogroup">
       {options.map(opt => {
         const isSelected = state.urgency === opt.id;
+        const tier = mode === 'new' ? resumeTier(opt.id) : undefined;
         let bgClass = "bg-surface text-text hover:bg-gray-200/50 dark:hover:bg-gray-800/40";
         let shadowClass = "";
         
@@ -83,15 +85,19 @@ export function UrgencyGrid({ mode }: UrgencyGridProps) {
         return (
           <button 
             key={opt.id}
+            type="button"
+            role="radio"
+            aria-checked={isSelected}
             onClick={() => handleSelect(opt.id, opt.h)}
             className={cn(
               "h-[58px] sm:h-[62px] rounded-[14px] flex flex-col items-center justify-center transition-all active:scale-[0.98]",
               bgClass,
+              opt.id === 'bajet' && 'col-span-2',
               shadowClass
             )}
           >
             <span className="font-black text-sm sm:text-base leading-tight">{opt.l}</span>
-            <span className="text-[10px] sm:text-[10px] font-black opacity-60 uppercase tracking-tight mt-0.5">{opt.s}</span>
+            <span className="text-[10px] sm:text-[10px] font-black opacity-60 uppercase tracking-tight mt-0.5">{tier ? `RM${RESUME_BASE_PRICES[tier]} · ` : ''}{opt.s}</span>
           </button>
         )
       })}

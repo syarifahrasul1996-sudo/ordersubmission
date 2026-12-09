@@ -1,3 +1,4 @@
+import { getResumeQuote, RESUME_BUDGET_LABEL } from '../utils/resumePricing';
 import React, { useRef, useState } from 'react';
 import { Copy, Check } from 'lucide-react';
 import { useAppContext } from '../AppContext';
@@ -41,28 +42,31 @@ export function ConfirmationView({ onGenerated }: { onGenerated: (message: strin
     'super': 'Super Urgent',
     'urgent': 'Urgent',
     'semi': 'Semi Urgent',
+    'bajet': RESUME_BUDGET_LABEL,
     'noturgent': appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent'
   };
   const urgencyLabel = urgencyLabels[state.urgency || ''] || '';
   
-  const priceDocLabel = state.mainType === 'Resume' ? 'Resume' : raw;
+  const priceDocLabel = state.mainType === 'Resume' ? (state.urgency === 'bajet' ? RESUME_BUDGET_LABEL : 'Resume') : raw;
+  const quotedPrice = state.mainType === 'Resume' && !isE ? getResumeQuote(state.urgency, state.resumeLangs.length > 1, state.addons, state.template) : undefined;
+  const amount = quotedPrice === undefined ? 'XX' : quotedPrice;
 
   const langTextRaw = (!isE && state.resumeLangs && state.resumeLangs.length > 0) ? state.resumeLangs.join(' & ') : '';
   const docPart = [priceDocLabel, langTextRaw].filter(Boolean).join(' ');
   const addonsPart = adds.length > 0 ? '+ ' + adds.join(' + ') : '';
 
-  const mainPart = [docPart, addonsPart, urgencyLabel].filter(Boolean).join(' ');
+  const mainPart = [docPart, addonsPart, state.urgency === 'bajet' ? '' : urgencyLabel].filter(Boolean).join(' ');
 
-  const isDays = state.urgency === 'semi' || state.urgency === 'noturgent';
+  const isDays = state.urgency === 'semi' || state.urgency === 'noturgent' || state.urgency === 'bajet';
   const displayVal = isDays ? Math.round(dlInfo.total / 24) : dlInfo.total;
 
   let priceMsg = '';
   if (appLanguage === 'en') {
     const duration = isDays ? `${displayVal} days` : `${displayVal} hours`;
-    priceMsg = `${mainPart} RM XX, ready in ${duration} after payment.`;
+    priceMsg = `${mainPart} RM ${amount}, ready in ${duration} after payment.`;
   } else {
     const duration = isDays ? `${displayVal} hari` : `${displayVal} jam`;
-    priceMsg = `${mainPart} RM XX, siap ${duration} lepas payment.`;
+    priceMsg = `${mainPart} RM ${amount}, siap ${duration} lepas payment.`;
   }
 
   const handleCopy = async () => {

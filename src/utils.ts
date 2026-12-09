@@ -1,3 +1,4 @@
+import { RESUME_BUDGET_HOURS, RESUME_BUDGET_LABEL, resumeTier } from './utils/resumePricing';
 import type { OrderHistoryItem } from './types';
 import { safeGetLocalStorage } from './utils/storage';
 
@@ -5,7 +6,8 @@ export function calculateDeadline(state: any, appLanguage: string) {
   const now = state.timestamp ? new Date(state.timestamp) : new Date();
   const isSuperUrgent = state.urgency === 'super';
   const addonHours = (state.mainType === 'Resume' && !state.isEditMode && isSuperUrgent && state.addons) ? state.addons.length : 0;
-  const total = (state.baseHours || 0) + (state.extraHours || 0) + addonHours;
+  const budget = state.mainType === 'Resume' && !state.isEditMode && resumeTier(state.urgency) === 'bajet';
+  const total = (budget ? RESUME_BUDGET_HOURS : state.baseHours || 0) + (state.extraHours || 0) + addonHours;
   
   const dl = new Date(now.getTime() + total * 3600000);
   const timeStr = dl.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
@@ -58,7 +60,8 @@ export function normalizeUrgencyForSheet(val?: string | null): string {
 export function generateMessages(state: any, dl: { formatted: string, total: number }, appLanguage: string) {
   const isE = state.isEditMode;
   let raw = state.mainType === 'Lain-lain' ? ((state.customDoc || '').trim() || 'Dokumen') : state.mainType;
-  const docLabel = raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
+  const docLabel = state.mainType === 'Resume' && !isE && resumeTier(state.urgency) === 'bajet'
+    ? RESUME_BUDGET_LABEL : raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
   
   const addsForDisplay = (state.addons || []).map((a: string) => {
       if (a === 'Soft Copy Word') return `Soft Copy Word (${state.softcopyLang})`;

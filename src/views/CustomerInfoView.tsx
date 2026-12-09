@@ -1,3 +1,4 @@
+import { getResumeQuote, hasResumeBudgetMarker, RESUME_BUDGET_LABEL, resumeTier, withResumeBudgetMarker } from '../utils/resumePricing';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { RefreshCcw, Save, Check, ExternalLink, LogOut, AlertCircle, ChevronDown, History, Trash2 } from 'lucide-react';
@@ -44,7 +45,9 @@ export function CustomerInfoView() {
     }
 
     const savedUrgency = state.customerJenis?.trim() || state.urgency?.trim();
-    const initJenis = savedUrgency ? normalizeUrgencyForSheet(savedUrgency) : '';
+    const isBudget = (state.customerOrder || initOrder) === 'Resume' &&
+      (resumeTier(savedUrgency) === 'bajet' || hasResumeBudgetMarker(state.customerAddOn));
+    const initJenis = isBudget ? RESUME_BUDGET_LABEL : (savedUrgency ? normalizeUrgencyForSheet(savedUrgency) : '');
 
     const suggestedDue = initJenis
       ? getSuggestedOrderDue(state, state.customerOrder || initOrder, initJenis, state.timestamp || Date.now())
@@ -62,6 +65,8 @@ export function CustomerInfoView() {
           if (state.softcopyLang === 'English') initAddOnList.push('Editable softcopy BI');
           else if (state.softcopyLang === 'Melayu') initAddOnList.push('Editable softcopy BM');
           else initAddOnList.push('Editable softcopy BI'); 
+        } else if (a === 'Soft Copy Dua Bahasa') {
+          initAddOnList.push('Editable softcopy BM', 'Editable softcopy BI');
         } else if (a === 'Cover Letter') {
           if (state.clLangs && Array.isArray(state.clLangs)) {
             if (state.clLangs.includes('English')) initAddOnList.push('Cover Letter BI');
@@ -152,12 +157,14 @@ export function CustomerInfoView() {
       initDueTimestamp: state.dueTimestamp || suggestedDue?.timestamp || 0,
       initDueManual: state.customerDueManual ?? Boolean(state.customerDue || state.isDueInvalid),
       initTemplate: isBrandNewOrder ? initTemplate : (state.customerTemplate || initTemplate), 
-      initAddOn: isBrandNewOrder ? initAddOn : (state.customerAddOn || initAddOn),
+      initAddOn: withResumeBudgetMarker(isBrandNewOrder ? initAddOn : (state.customerAddOn || initAddOn), false),
       initAddOnDropdown,
       initInfo: isBrandNewOrder ? '' : (state.customerInfo || ''),
       initLink: isBrandNewOrder ? '' : (state.googleSheetLink || state.orderLink || ''),
       initOrderId: initOrderIdResolved,
-      initPrice: isBrandNewOrder || state.price === undefined ? '' : String(state.price),
+      initPrice: (isBrandNewOrder || (state.price === undefined && !state.customerName && !state.customerPhone))
+        ? String(isNewResume ? getResumeQuote(initJenis, initBahasa === '2 bahasa', state.addons || [], initTemplate) ?? '' : '')
+        : String(state.price ?? ''),
     };
   }, [state, appLanguage]);
 
@@ -177,6 +184,7 @@ export function CustomerInfoView() {
   const dueStartRef = useRef(Date.now());
   const [orderId, setOrderId] = useState('');
   const [price, setPrice] = useState('');
+  const suggestedResumePrice = order === 'Resume' ? getResumeQuote(jenis, bahasa === '2 bahasa', addOn.split(','), template) : undefined;
   const [isAddOnOpen, setIsAddOnOpen] = useState(false);
   const addOnRef = useRef<HTMLDivElement>(null);
 
@@ -354,7 +362,7 @@ export function CustomerInfoView() {
       if (data.addOn !== undefined) setAddOn(data.addOn);
       if (data.jenis !== undefined) {
         const savedUrgency = String(data.jenis ?? '').trim();
-        setJenis(savedUrgency ? normalizeUrgencyForSheet(savedUrgency) : '');
+        setJenis(resumeTier(savedUrgency) === 'bajet' ? RESUME_BUDGET_LABEL : (savedUrgency ? normalizeUrgencyForSheet(savedUrgency) : ''));
       }
       if (data.due !== undefined) {
         setDue(data.due);
@@ -744,6 +752,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
     const finalFormattedName = name.trim().replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.substring(1).toLowerCase());
     const finalFormattedTemplate = template.trim().toUpperCase();
     const finalJenis = normalizeUrgencyForSheet(jenis);
+    const finalAddOn = withResumeBudgetMarker(addOn, order === 'Resume' && jenis === RESUME_BUDGET_LABEL);
 
     // Save the new values to global state + history with syncing status
     updateOrderHistoryState({
@@ -756,7 +765,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
       ...resolveOrderFields(order),
       customerTemplate: finalFormattedTemplate,
       customerBahasa: bahasa,
-      customerAddOn: addOn,
+      customerAddOn: finalAddOn,
       customerJenis: finalJenis,
       customerDue: due,
       customerDueManual: dueManual,
@@ -785,7 +794,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
         order,
         finalFormattedTemplate || "",
         bahasa || "",
-        addOn || "",
+        finalAddOn,
         finalJenis,
         due,
         link || "",
@@ -1324,8 +1333,11 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
             <select 
               value={order}
               onChange={(e) => {
-                setOrder(e.target.value);
-                if (jenis && !dueManual) applySuggestedDue(jenis, e.target.value);
+                const nextOrder = e.target.value;
+                setOrder(nextOrder);
+                const nextJenis = nextOrder !== 'Resume' && jenis === RESUME_BUDGET_LABEL ? 'Tak Urgent' : jenis;
+                if (nextJenis !== jenis) setJenis(nextJenis);
+                if (nextJenis && !dueManual) applySuggestedDue(nextJenis, nextOrder);
               }}
               className="w-full h-[46px] bg-surface text-text rounded-xl px-4 font-bold border border-gray-100/50 outline-none focus:border-primary/50 focus:ring-2 ring-primary/10 transition-all appearance-none text-sm" 
             >
@@ -1365,6 +1377,11 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
                 : "border-gray-100/50 focus:border-primary/50 focus:ring-2 ring-primary/10"
             )}
           />
+          {suggestedResumePrice !== undefined && Number(price) !== suggestedResumePrice && (
+            <button type="button" onClick={() => setPrice(String(suggestedResumePrice))} className="min-h-11 px-2 text-sm font-semibold text-primary underline">
+              {appLanguage === 'ms' ? 'Guna harga pakej' : 'Use package price'}: RM{suggestedResumePrice}
+            </button>
+          )}
           <div className="grid grid-cols-6 gap-1 pt-1.5">
             {[5, 10, 15, 20, 25, 30].map((val) => (
               <button
@@ -1517,6 +1534,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
                   )} 
                 >
                   <option value="" disabled>{appLanguage === 'ms' ? 'Pilih tahap urgensi' : 'Select an urgency level'}</option>
+                  {order === 'Resume' && <option value={RESUME_BUDGET_LABEL}>{RESUME_BUDGET_LABEL} · RM10 · {appLanguage === 'ms' ? '7 hari' : '7 days'}</option>}
                   <option className="text-text font-normal bg-surface" value="Tak Urgent">{appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent'}</option>
                   <option className="text-text font-normal bg-surface" value="Semi Urgent">Semi Urgent</option>
                   <option className="text-text font-normal bg-surface" value="Urgent">Urgent</option>

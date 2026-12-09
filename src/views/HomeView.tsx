@@ -1,3 +1,4 @@
+import { RESUME_BUDGET_HOURS, RESUME_BUDGET_LABEL } from '../utils/resumePricing';
 import React, { useState, useEffect } from 'react';
 import { getOrderDueTimestamp, isActivePendingOrder } from '../utils/orderWindow';
 import { 
@@ -93,6 +94,7 @@ export function HomeView({ analysisIncome }: { analysisIncome?: AnalysisIncomeBy
         { id: 'urgent', label: 'Urgent', hours: 24 },
         { id: 'semi', label: 'Semi Urgent', hours: 48 },
         { id: 'normal', label: appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent', hours: 72 },
+        { id: 'bajet', label: RESUME_BUDGET_LABEL, hours: RESUME_BUDGET_HOURS },
       ];
 
       if (calcUrgency === 'all') {
@@ -128,6 +130,7 @@ export function HomeView({ analysisIncome }: { analysisIncome?: AnalysisIncomeBy
   };
 
   const urgencyOptions = [
+    { id: 'bajet', label: RESUME_BUDGET_LABEL },
     { id: 'normal', label: appLanguage === 'ms' ? 'Tak Urgent' : 'Not Urgent' },
     { id: 'semi', label: 'Semi Urgent' },
     { id: 'urgent', label: 'Urgent' },
@@ -428,7 +431,7 @@ export function HomeView({ analysisIncome }: { analysisIncome?: AnalysisIncomeBy
         </div>
 
         {/* Urgency selector strip */}
-        <div className="grid grid-cols-4 p-0.5 bg-gray-100/80 dark:bg-zinc-900/60 rounded-xl gap-0.5 shadow-inner">
+        <div className="grid grid-cols-3 sm:grid-cols-5 p-0.5 bg-gray-100/80 dark:bg-zinc-900/60 rounded-xl gap-0.5 shadow-inner">
           {urgencyOptions.map(opt => {
             const isSelected = calcUrgency === opt.id;
             let activeBg = "bg-white text-text shadow-sm";

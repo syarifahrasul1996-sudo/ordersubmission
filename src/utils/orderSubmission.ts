@@ -1,3 +1,4 @@
+import { RESUME_BUDGET_HOURS, resumeTier } from './resumePricing';
 import type { AppState } from '../types';
 
 export function generateOrderId(now = new Date()): string {
@@ -11,7 +12,7 @@ export function generateOrderId(now = new Date()): string {
 export function getSuggestedOrderDue(state: AppState, order: string, urgency: string, start: number) {
   const newResume = order ? order === 'Resume' : state.mainType === 'Resume' && !state.isEditMode;
   const superUrgent = urgency === 'Super Urgent';
-  const hours = superUrgent ? (newResume ? 2 : 1) :
+  const hours = newResume && resumeTier(urgency) === 'bajet' ? RESUME_BUDGET_HOURS : superUrgent ? (newResume ? 2 : 1) :
     urgency === 'Urgent' ? 24 : urgency === 'Semi Urgent' ? 48 : 72;
   const addonHours = superUrgent && newResume ? (state.addons?.length || 0) : 0;
   const timestamp = Math.floor((start + (hours + (state.extraHours || 0) + addonHours) * 3600000) / 60000) * 60000;

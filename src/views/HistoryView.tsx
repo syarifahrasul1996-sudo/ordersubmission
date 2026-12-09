@@ -1,3 +1,4 @@
+import { hasResumeBudgetMarker, RESUME_BUDGET_LABEL } from '../utils/resumePricing';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { AppState, INITIAL_STATE } from '../types';
@@ -1912,6 +1913,7 @@ export function HistoryView() {
                               <span key="bahasa" className="font-medium text-text">{item.state.customerBahasa}</span>
                             ) : null,
                             item.state?.customerJenis ? (() => {
+                              if (hasResumeBudgetMarker(item.state.customerAddOn)) return <span key="jenis" className="text-noturgent font-bold">{RESUME_BUDGET_LABEL}</span>;
                               const val = String(item.state.customerJenis).toLowerCase();
                               let bColor = "text-gray-500 font-medium";
                               let displayVal = item.state.customerJenis;
@@ -2607,6 +2609,7 @@ export function HistoryView() {
                             <span key="bahasa" className="font-medium text-[#374151]">{item.bahasa}</span>
                           ) : null,
                           item.jenis ? (() => {
+                            if (hasResumeBudgetMarker(item.addon)) return <span key="jenis" className="text-noturgent font-bold">{RESUME_BUDGET_LABEL}</span>;
                             const val = String(item.jenis).toLowerCase();
                             let bColor = "text-gray-500 font-medium";
                             let displayVal = item.jenis;

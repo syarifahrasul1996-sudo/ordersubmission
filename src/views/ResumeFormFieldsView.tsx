@@ -1,3 +1,4 @@
+import { RESUME_BILINGUAL_WORD_PRICE, RESUME_WORD_PRICE, resumeLanguagePrice } from '../utils/resumePricing';
 import React, { useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { useAppContext } from '../AppContext';
@@ -20,7 +21,11 @@ export function ResumeFormFieldsView() {
       } else {
         nextLangs.push(lang);
       }
-      return { ...prev, resumeLangs: nextLangs };
+      return {
+        ...prev,
+        resumeLangs: nextLangs,
+        addons: nextLangs.length === 1 ? (prev.addons || []).filter(a => a !== 'Soft Copy Dua Bahasa') : prev.addons,
+      };
     });
   };
 
@@ -91,6 +96,7 @@ export function ResumeFormFieldsView() {
               </button>
             ))}
           </div>
+          <p className="mt-1.5 text-xs text-subtext">{appLanguage === 'ms' ? '2 bahasa' : 'Two languages'}: +RM{resumeLanguagePrice(state.urgency)}</p>
         </section>
       )}
 
@@ -108,7 +114,7 @@ export function ResumeFormFieldsView() {
                   state.addons.includes('Soft Copy Word') ? "bg-primary text-white shadow-md font-bold" : "bg-surface font-semibold text-text"
                 )}
               >
-                <span className="text-sm sm:text-base">Soft Copy Word</span>
+                <span className="text-sm sm:text-base">Soft Copy Word (+RM{RESUME_WORD_PRICE})</span>
                 <CheckCircle2 className={cn("w-5 h-5 transition-opacity", state.addons.includes('Soft Copy Word') ? "opacity-100" : "opacity-20")} />
               </button>
               {state.addons.includes('Soft Copy Word') && isMulti && (
@@ -174,7 +180,7 @@ export function ResumeFormFieldsView() {
                     state.addons.includes('Soft Copy Dua Bahasa') ? "bg-primary text-white shadow-md font-bold" : "bg-surface font-semibold text-text"
                   )}
                 >
-                  <span className="text-sm sm:text-base">Soft Copy Dua Bahasa</span>
+                  <span className="text-sm sm:text-base">{appLanguage === 'ms' ? '2 bahasa + Word untuk kedua-dua versi' : 'Two languages + both Word files'} (+RM{RESUME_BILINGUAL_WORD_PRICE})</span>
                   <CheckCircle2 className={cn("w-5 h-5 transition-opacity", state.addons.includes('Soft Copy Dua Bahasa') ? "opacity-100" : "opacity-20")} />
               </button>
             )}
