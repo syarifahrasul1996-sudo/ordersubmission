@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "http";
-import { ApiRequest, getDb, getNotificationState, readBody, sendJson, setCors } from "../_lib/push.js";
+import { ApiRequest, getDb, readBody, sendJson, setCors } from "../_lib/push.js";
 
 export default async function handler(req: IncomingMessage & ApiRequest, res: ServerResponse & any) {
   setCors(res);
@@ -23,7 +23,9 @@ export default async function handler(req: IncomingMessage & ApiRequest, res: Se
     };
 
     const db = getDb();
-    const valid = orders.filter((order: any) => order && typeof order.id === "string" && order.id);
+    const earliestDue = Date.now() - 48 * 60 * 60 * 1000;
+    const valid = orders.filter((order: any) => order && typeof order.id === "string" && order.id &&
+      (order.isDeleted === true || Number(order.dueTimestamp) >= earliestDue));
     const reminderStates: Record<string, any> = {};
 
     for (let offset = 0; offset < valid.length; offset += 250) {
@@ -109,12 +111,7 @@ export default async function handler(req: IncomingMessage & ApiRequest, res: Se
       await batch.commit();
     }
 
-    const state = await getNotificationState();
-    return sendJson(res, 200, {
-      ...state,
-      reminderStates,
-      allReminders: state.reminders,
-    });
+    return sendJson(res, 200, { success: true, reminderStates });
   } catch (error: any) {
     console.error("[Reminder API] Sync failed:", error?.message || error);
     return sendJson(res, 503, { success: false, error: "Reminder storage is unavailable. Check Firebase Admin credentials and Firestore access." });

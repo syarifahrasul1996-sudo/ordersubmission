@@ -233,17 +233,22 @@ export async function saveAlert(alert: {
   await getDb().collection("notificationAlerts").doc(hashId(alert.id)).set(alert);
 }
 
+export async function getActiveNotificationDevices() {
+  const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const snapshot = await getDb().collection("notificationPresence").where("lastSeenAt", ">=", cutoff).get();
+  return snapshot.docs.map(doc => doc.data());
+}
+
 export async function getNotificationState() {
   const db = getDb();
-  const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-  const [devicesSnap, remindersSnap, alertsSnap, readsSnap] = await Promise.all([
-    db.collection("notificationPresence").where("lastSeenAt", ">=", cutoff).get(),
-    db.collection("orderReminders").where("isDeleted", "==", false).get(),
+  const earliestDue = Date.now() - 48 * 60 * 60 * 1000;
+  const [devices, remindersSnap, alertsSnap, readsSnap] = await Promise.all([
+    getActiveNotificationDevices(),
+    db.collection("orderReminders").where("dueTimestamp", ">=", earliestDue).get(),
     db.collection("notificationAlerts").orderBy("createdAt", "desc").limit(50).get(),
     db.collection("notificationReads").limit(1000).get(),
   ]);
 
-  const devices = devicesSnap.docs.map(doc => doc.data());
   const reminders = remindersSnap.docs
     .map(doc => ({ id: doc.id, ...doc.data() }))
     .filter((item: any) => !item.isDeleted);

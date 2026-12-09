@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "http";
-import { getDb, getNotificationState, hashId, readBody, sendJson, setCors } from "../_lib/push.js";
+import { getActiveNotificationDevices, getDb, hashId, readBody, sendJson, setCors } from "../_lib/push.js";
 
 export default async function handler(req: IncomingMessage & { body?: any }, res: ServerResponse & any) {
   setCors(res);
@@ -17,8 +17,8 @@ export default async function handler(req: IncomingMessage & { body?: any }, res
       ...(typeof fidSuffix === "string" ? { fidSuffix: fidSuffix.slice(-6) } : {}),
       lastSeenAt: new Date().toISOString(),
     }, { merge: true });
-    const state = await getNotificationState();
-    return sendJson(res, 200, { success: true, activeDevicesCount: state.activeDevicesCount, devices: state.devices });
+    const devices = await getActiveNotificationDevices();
+    return sendJson(res, 200, { success: true, activeDevicesCount: devices.length, devices });
   } catch (error: any) {
     console.error("[Notifications] Heartbeat failed:", error?.message || error);
     return sendJson(res, 503, { success: false, error: "Device presence storage is unavailable." });

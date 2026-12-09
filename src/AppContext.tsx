@@ -796,28 +796,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     });
 
+    let lastFocusSync = Date.now();
     const handleVisibilityOrFocus = () => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        syncAllDevicesNotifications().catch(() => {});
-      }
+      if (!navigator.onLine || document.visibilityState !== 'visible' || Date.now() - lastFocusSync < 60_000) return;
+      lastFocusSync = Date.now();
+      syncAllDevicesNotifications().catch(() => {});
     };
 
     window.addEventListener('focus', handleVisibilityOrFocus);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
-    let tickCount = 0;
+    let lastHeartbeat = Date.now();
     const periodicSync = setInterval(() => {
-      tickCount++;
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible' && tickCount % 2 !== 0) {
-        return;
-      }
-      if (tickCount % 2 === 0) {
+      if (!navigator.onLine || document.visibilityState !== 'visible') return;
+      if (Date.now() - lastHeartbeat >= 5 * 60_000) {
+        lastHeartbeat = Date.now();
         sendDevicePresenceHeartbeat().catch(() => {});
       }
       fetchCrossDeviceNotificationState().then((d) => {
         if (d) applyCrossDeviceState(d);
       }).catch(() => {});
-    }, 15000);
+    }, 120_000);
 
     const handleServiceWorkerMessage = (event: MessageEvent) => {
       if (event.data?.type === 'NOTIFICATION_CLICKED' && event.data.orderId) {

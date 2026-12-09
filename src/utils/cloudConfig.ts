@@ -19,10 +19,12 @@ export const DEFAULT_SPREADSHEET_ID = '1kUAJYUVhr9bPYErtpnohpvuGGyhBSvJyEOIyzEFi
 export const DEFAULT_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbw5KpBvJyFpIXmsHueg4XPSRkZ0mg6kxHqjMGp3WEs8Hx_JodvKSoKEg6RMsdH54iCa/exec';
 
-const DEFAULT_YEARS = ['2024', '2025', '2026'];
+const DEFAULT_YEARS = ['2024', '2025', '2026', '2027'];
+const ORDER_LIST_2027 = '1xAVB6LASUOJpQxcDUb2O5M-wgbxX2_CiJjvW2dV5Coo';
 
 export function getDefaultSpreadsheetIdForYear(year: string): string {
   const yr = String(year).trim();
+  if (yr === '2027') return ORDER_LIST_2027;
   if (yr === '2026' || yr === '2025' || yr === '2024') {
     return DEFAULT_SPREADSHEET_ID;
   }
@@ -104,7 +106,7 @@ export function getAnnualSheets(): AnnualSheetConfig[] {
       scriptUrl: '',
     })).reverse();
   }
-  return saved.map((s) => {
+  return mergeMissingDefaultYears(saved.map((s) => {
     const yr = String(s?.year || '').trim();
     const rawId = String(s?.spreadsheetId || '').trim();
     return {
@@ -112,7 +114,7 @@ export function getAnnualSheets(): AnnualSheetConfig[] {
       spreadsheetId: rawId || getDefaultSpreadsheetIdForYear(yr),
       scriptUrl: String(s?.scriptUrl || '').trim(),
     };
-  });
+  }));
 }
 
 export function getActiveScriptUrl(spreadsheetId?: string): string {
@@ -142,6 +144,8 @@ export function resolveSpreadsheetIdForYear(year: string, fallbackId = ''): stri
   if (yrMatch) {
     return extractSpreadsheetId(yrMatch.spreadsheetId);
   }
+  const defaultId = getDefaultSpreadsheetIdForYear(year);
+  if (year === '2027' && defaultId) return defaultId;
   if (fallbackId && fallbackId.trim()) {
     return extractSpreadsheetId(fallbackId);
   }

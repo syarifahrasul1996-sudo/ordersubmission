@@ -10,6 +10,19 @@ import {
 } from '../utils/cloudConfig';
 
 const directoryKey = 'order-template-directory';
+const resourceKey = 'order-resource-shortcuts';
+type OrderShortcuts = { years: Record<string, string>; script: string };
+const cleanId = (value: unknown) => typeof value === 'string' && /^[\w-]{20,}$/.test(value) ? value : '';
+function readOrderShortcuts(raw: unknown): OrderShortcuts {
+  const record = raw && typeof raw === 'object' ? raw as { years?: Record<string, unknown>; script?: unknown } : {};
+  return {
+    years: Object.fromEntries(['2024', '2025', '2026', '2027'].flatMap(year => {
+      const id = cleanId(record.years?.[year]);
+      return id ? [[year, id]] : [];
+    })),
+    script: cleanId(record.script),
+  };
+}
 const card = 'rounded-2xl border border-gray-100/60 dark:border-zinc-800 bg-surface px-3';
 const row = 'flex min-h-12 w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm font-bold text-text';
 
@@ -31,6 +44,12 @@ export function OthersView() {
   const [directory, setDirectory] = useState(() => {
     try { return directoryUrl(localStorage.getItem(directoryKey) || ''); } catch { return ''; }
   });
+  const [resources, setResources] = useState<OrderShortcuts>(() => {
+    try { return readOrderShortcuts(JSON.parse(localStorage.getItem(resourceKey) || '{}')); }
+    catch { return readOrderShortcuts(null); }
+  });
+  const [pendingResources, setPendingResources] = useState<(OrderShortcuts & { directory: string }) | null>(null);
+  const [resourceError, setResourceError] = useState(false);
   const [directoryInput, setDirectoryInput] = useState('');
   const [editingDirectory, setEditingDirectory] = useState(false);
   const [directoryError, setDirectoryError] = useState('');
@@ -43,12 +62,24 @@ export function OthersView() {
 
   useEffect(() => {
     const openSetup = () => {
-      const id = new URLSearchParams(window.location.hash.slice(1)).get('direktori-template');
-      if (!id || !/^[\w-]{20,}$/.test(id)) return;
+      const hash = new URLSearchParams(window.location.hash.slice(1));
+      const id = cleanId(hash.get('direktori-template'));
+      const bundle = readOrderShortcuts({
+        years: Object.fromEntries(['2024', '2025', '2026', '2027'].map(year => [year, hash.get('list-' + year)])),
+        script: hash.get('script-editor'),
+      });
+      const hasBundle = Object.keys(bundle.years).length > 0 || Boolean(bundle.script);
+      if (!id && !hasBundle) return;
+      const url = id ? `https://docs.google.com/spreadsheets/d/${id}/edit` : '';
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-      setDirectoryInput(`https://docs.google.com/spreadsheets/d/${id}/edit`);
-      setDirectoryError('');
-      setEditingDirectory(true);
+      if (hasBundle) {
+        setPendingResources({ ...bundle, directory: url });
+        setResourceError(false);
+      } else {
+        setDirectoryInput(url);
+        setDirectoryError('');
+        setEditingDirectory(true);
+      }
       changeTab('others');
     };
     openSetup();
@@ -57,9 +88,27 @@ export function OthersView() {
   }, [changeTab]);
 
   const year = String(new Date().getFullYear());
-  const activeSpreadsheetId = state.spreadsheetId?.trim() || resolveSpreadsheetIdForYear(year, DEFAULT_SPREADSHEET_ID);
+  const activeSpreadsheetId = resolveSpreadsheetIdForYear(year, state.spreadsheetId?.trim() || DEFAULT_SPREADSHEET_ID);
   const activeSheetUrl = getSpreadsheetUrl(activeSpreadsheetId);
-  const archives = annualSheets.filter(s => s.spreadsheetId?.trim() && s.spreadsheetId.trim() !== activeSpreadsheetId);
+  const shortcutsByYear = ['2024', '2025', '2026', '2027'].flatMap(y => {
+    const configured = annualSheets.find(s => s.year === y)?.spreadsheetId?.trim();
+    // Older defaults used the same 2026 workbook as a placeholder for every year.
+    const id = resources.years[y] || (configured !== DEFAULT_SPREADSHEET_ID || y === '2026' ? configured : '') || '';
+    return id ? [{ year: y, id }] : [];
+  });
+  const saveResources = () => {
+    if (!pendingResources) return;
+    const next = { years: { ...resources.years, ...pendingResources.years }, script: pendingResources.script || resources.script };
+    try {
+      localStorage.setItem(resourceKey, JSON.stringify(next));
+      if (pendingResources.directory) localStorage.setItem(directoryKey, pendingResources.directory);
+      setResources(next);
+      if (pendingResources.directory) setDirectory(pendingResources.directory);
+      setPendingResources(null);
+    } catch {
+      setResourceError(true);
+    }
+  };
 
   const saveDirectory = (event: React.FormEvent) => {
     event.preventDefault();
@@ -89,6 +138,21 @@ export function OthersView() {
         </p>
       )}
 
+      {pendingResources && (
+        <section className={card + ' py-3 space-y-2'}>
+          <p className="text-sm font-bold text-text">{ms ? 'Simpan pautan pada peranti ini?' : 'Save these shortcuts on this device?'}</p>
+          <p className="text-xs text-subtext">
+            {[...Object.keys(pendingResources.years).map(y => 'Order List ' + y),
+              ...(pendingResources.directory ? ['Direktori Template'] : []),
+              ...(pendingResources.script ? ['Apps Script'] : [])].join(' · ')}
+          </p>
+          {resourceError && <p role="alert" className="text-xs text-red-600">{ms ? 'Pelayar tidak dapat menyimpan pautan.' : 'This browser could not save the links.'}</p>}
+          <div className="flex gap-2">
+            <button type="button" onClick={saveResources} className="min-h-11 rounded-lg bg-primary px-3 text-sm font-bold text-white">{ms ? 'Simpan pautan' : 'Save shortcuts'}</button>
+            <button type="button" onClick={() => setPendingResources(null)} className="min-h-11 px-3 text-sm font-bold text-text">{ms ? 'Batal' : 'Cancel'}</button>
+          </div>
+        </section>
+      )}
       <section className="space-y-2">
         <h2 className="px-1 text-xs font-black uppercase tracking-wide text-subtext">{ms ? 'Pautan & Alat' : 'Links & Tools'}</h2>
         <div className={card + ' divide-y divide-gray-200/60 dark:divide-zinc-800'}>
@@ -209,21 +273,26 @@ export function OthersView() {
 
 
       <section className={card + ' divide-y divide-gray-200/60 dark:divide-zinc-800'}>
-        {archives.length > 0 && (
+        {shortcutsByYear.length > 0 && (
           <details className="group">
             <summary className={row + ' cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>
-              <Database className="h-4 w-4 text-primary" /> {ms ? 'Order List Tahun Lepas' : 'Past Order Lists'}
+              <Database className="h-4 w-4 text-primary" /> {ms ? 'Order List Ikut Tahun' : 'Order Lists by Year'}
               <ChevronRight className="ml-auto h-4 w-4 text-subtext group-open:rotate-90" />
             </summary>
-            <div className="flex flex-wrap gap-2 px-2 pb-3">
-              {archives.map(s => {
-                const url = getSpreadsheetUrl(s.spreadsheetId);
-                return url && <a key={s.year} href={url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-background px-3 text-xs font-bold text-primary">
-                  {s.year} <ExternalLink className="h-3 w-3" />
-                </a>;
-              })}
+            <div className="grid grid-cols-2 gap-2 px-2 pb-3">
+              {shortcutsByYear.map(s => (
+                <a key={s.year} href={getSpreadsheetUrl(s.id)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-background px-3 text-xs font-bold text-primary">
+                  Order List {s.year} <ExternalLink className="ml-auto h-3 w-3" />
+                </a>
+              ))}
             </div>
           </details>
+        )}
+        {resources.script && (
+          <a className={row} href={`https://script.google.com/home/projects/${resources.script}/edit`} target="_blank" rel="noopener noreferrer">
+            <FolderOpen className="h-4 w-4 text-primary" /> {ms ? 'Apps Script Penyelarasan' : 'Order Sync Apps Script'}
+            <ExternalLink className="ml-auto h-4 w-4 text-subtext" />
+          </a>
         )}
         <details className="group">
           <summary className={row + ' cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>

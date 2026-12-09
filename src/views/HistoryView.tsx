@@ -33,6 +33,13 @@ import { safeSetLocalStorage, safeSetLocalStorageJSON } from '../utils/storage';
 import { SetupHelper } from '../components/SetupHelper';
 
 
+const orderCardAccents = { super: 'bg-super', urgent: 'bg-urgent', semi: 'bg-semi', noturgent: 'bg-noturgent', bajet: 'bg-violet-700' } as const;
+
+function getOrderCardAccent(jenis?: string | null, addOn?: string | null, urgency?: string | null) {
+  const tier = hasResumeBudgetMarker(addOn) ? 'bajet' : resumeTier(jenis) || resumeTier(urgency);
+  return tier ? orderCardAccents[tier] : 'bg-gray-300';
+}
+
 function OrderCardDocuments({ value }: { value: string }) {
   const links = new Map<string, string>();
   const unlinked: string[] = [];
@@ -1807,15 +1814,7 @@ export function HistoryView() {
 
                   const relDetails = hasDue ? getRelativeDayDetails(rawDueTimestamp, appLanguage) : null;
 
-                  const cardTier = resumeTier(item.state?.customerJenis || item.state?.urgency);
-                  let barColor = "bg-gray-300";
-                  if (isDelivered) barColor = "bg-blue-500";
-                  else if (isDueSoon) barColor = "bg-rose-500";
-                  else if (isOverdue) barColor = "bg-amber-500 font-extrabold";
-                  else if (cardTier === 'bajet' || hasResumeBudgetMarker(item.state?.customerAddOn)) barColor = "bg-violet-600";
-                  else if (cardTier === 'super') barColor = "bg-rose-600";
-                  else if (cardTier === 'urgent') barColor = "bg-orange-500";
-                  else if (cardTier === 'semi') barColor = "bg-yellow-500";
+                  const barColor = getOrderCardAccent(item.state?.customerJenis, item.state?.customerAddOn, item.state?.urgency);
 
                   return (
                     <div
@@ -2552,7 +2551,7 @@ export function HistoryView() {
                   } rounded-xl p-2.5 flex flex-col space-y-1 hover:bg-gray-50/65 cursor-pointer active:scale-[0.995] transition-all duration-200`}
                 >
                   {/* Left Accent Bar */}
-                  <div className={`absolute left-0 top-0 bottom-0 w-1 rounded-r ${isDelivered ? 'bg-blue-400' : 'bg-gray-300'}`} />
+                  <div className={`absolute left-0 top-0 bottom-0 w-1 rounded-r ${getOrderCardAccent(item.jenis, item.addon)}`} />
 
                   <div className="pl-1.5">
                     <div className="flex justify-between items-start border-b border-gray-100/60 pb-1">
@@ -2637,7 +2636,7 @@ export function HistoryView() {
                             <span key="bahasa" className="font-medium text-[#374151]">{item.bahasa}</span>
                           ) : null,
                           item.jenis ? (() => {
-                            if (hasResumeBudgetMarker(item.addon)) return <span key="jenis" className="text-noturgent font-bold">{RESUME_BUDGET_LABEL}</span>;
+                            if (resumeTier(item.jenis) === 'bajet' || hasResumeBudgetMarker(item.addon)) return <span key="jenis" className="text-violet-700 dark:text-violet-300 font-bold">{RESUME_BUDGET_LABEL}</span>;
                             const val = String(item.jenis).toLowerCase();
                             let bColor = "text-gray-500 font-medium";
                             let displayVal = item.jenis;
