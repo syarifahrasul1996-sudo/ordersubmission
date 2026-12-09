@@ -4,6 +4,9 @@ import { useAppContext } from '../AppContext';
 import { cn } from '../cn';
 import {
   DEFAULT_SPREADSHEET_ID,
+  DEFAULT_SCRIPT_URL,
+  getScriptSecret,
+  postToGoogleScript,
   getAnnualSheets,
   getSpreadsheetUrl,
   resolveSpreadsheetIdForYear,
@@ -38,7 +41,7 @@ function directoryUrl(input: string) {
 }
 
 export function OthersView() {
-  const { theme, toggleTheme, appLanguage, toggleLanguage, isOnline, queueSize, changeTab, pushView, state } = useAppContext();
+  const { theme, toggleTheme, appLanguage, toggleLanguage, isOnline, queueSize, changeTab, pushView, state, viewStack } = useAppContext();
   const ms = appLanguage === 'ms';
   const [annualSheets, setAnnualSheets] = useState(() => getAnnualSheets());
   const [directory, setDirectory] = useState(() => {
@@ -50,6 +53,24 @@ export function OthersView() {
   });
   const [pendingResources, setPendingResources] = useState<(OrderShortcuts & { directory: string }) | null>(null);
   const [resourceError, setResourceError] = useState(false);
+  const [builtInDirectory, setBuiltInDirectory] = useState('');
+  const directoryHref = builtInDirectory || directory;
+  const isOthersVisible = viewStack[viewStack.length - 1] === 'others';
+  useEffect(() => {
+    let cancelled = false;
+    if (!isOthersVisible || !isOnline || !getScriptSecret()) return;
+    // This uses the same private credentials as the existing Order List sync.
+    // No directory URL or credentials are bundled with public client code.
+    void postToGoogleScript(DEFAULT_SCRIPT_URL, { action: 'get_template_directory' })
+      .then(result => {
+        if (!cancelled && result.status === 'success' && typeof result.url === 'string') {
+          setBuiltInDirectory(directoryUrl(result.url));
+        }
+      })
+      .catch(() => { /* Keep any existing device shortcut as a fallback. */ });
+    return () => { cancelled = true; };
+  }, [isOthersVisible, isOnline]);
+
   const [directoryInput, setDirectoryInput] = useState('');
   const [editingDirectory, setEditingDirectory] = useState(false);
   const [directoryError, setDirectoryError] = useState('');
@@ -158,8 +179,8 @@ export function OthersView() {
         <div className={card + ' divide-y divide-gray-200/60 dark:divide-zinc-800'}>
           <div>
             <div className="flex items-center">
-              {directory ? (
-                <a href={directory} target="_blank" rel="noopener noreferrer" className={row + ' flex-1'}>
+              {directoryHref ? (
+                <a href={directoryHref} target="_blank" rel="noopener noreferrer" className={row + ' flex-1'}>
                   <FolderOpen className="h-4 w-4 text-primary" />
                   {ms ? 'Direktori Template' : 'Template Directory'}
                   <ExternalLink className="ml-auto h-4 w-4 text-subtext" />
@@ -171,9 +192,9 @@ export function OthersView() {
                   <span className="ml-auto text-xs text-primary">{ms ? 'Tambah pautan' : 'Add link'}</span>
                 </button>
               )}
-              {directory && <button type="button" className="ml-1 min-h-11 px-2 text-xs font-bold text-primary" onClick={() => { setDirectoryInput(directory); setDirectoryError(''); setEditingDirectory(!editingDirectory); }} aria-expanded={editingDirectory}>{ms ? 'Edit pautan' : 'Edit link'}</button>}
+              {directory && !builtInDirectory && <button type="button" className="ml-1 min-h-11 px-2 text-xs font-bold text-primary" onClick={() => { setDirectoryInput(directory); setDirectoryError(''); setEditingDirectory(!editingDirectory); }} aria-expanded={editingDirectory}>{ms ? 'Edit pautan' : 'Edit link'}</button>}
             </div>
-            {editingDirectory && (
+            {editingDirectory && !builtInDirectory && (
               <form onSubmit={saveDirectory} className="space-y-2 px-2 pb-3" noValidate>
                 <label htmlFor="template-directory-url" className="block text-xs font-bold text-text">{ms ? 'Pautan Google Sheets' : 'Google Sheets link'}</label>
                 <input id="template-directory-url" type="url" autoComplete="off" value={directoryInput}

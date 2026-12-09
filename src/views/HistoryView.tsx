@@ -1,5 +1,5 @@
 import { hasResumeBudgetMarker, RESUME_BUDGET_LABEL, resumeTier } from '../utils/resumePricing';
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { AppState, INITIAL_STATE } from '../types';
 import { cn } from '../cn';
@@ -54,7 +54,8 @@ function OrderCardDocuments({ value }: { value: string }) {
         : /\bcover letter\b/i.test(label) ? 'Cover Letter'
         : /\bguidelines?\b/i.test(label) ? 'Guidelines'
         : label || (/(^|\.)canva\.com$|^canva\.link$/.test(url.hostname) ? 'Canva'
-        : url.hostname === 'docs.google.com' ? 'Google Docs' : url.hostname.replace(/^www\./, ''));
+        : /\.pdf$/i.test(url.pathname) ? 'PDF'
+        : /\.docx?$/i.test(url.pathname) ? 'Word' : 'Dokumen ' + (links.size + 1));
       links.set(url.href, short);
     } catch { /* non-URL text is not a link */ }
   };
@@ -82,8 +83,10 @@ function OrderCardDocuments({ value }: { value: string }) {
     <div className="flex min-w-0 flex-wrap items-center gap-1.5" onClick={e => e.stopPropagation()}>
       {[...links].map(([href, label]) => (
         <a key={href} href={href} target="_blank" rel="noopener noreferrer" title={label}
-          className="inline-flex min-h-8 max-w-full items-center gap-1 rounded-lg border border-blue-200/70 bg-blue-50/50 px-2 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-300">
-          <span className="truncate">{label}</span><ExternalLink className="h-3 w-3 shrink-0" />
+          className="inline-flex min-h-9 max-w-full items-center rounded-md text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+          <span className="inline-flex h-7 min-w-0 items-center gap-1 rounded-md border border-blue-200/70 bg-blue-50/50 px-2 hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/30">
+            <span className="truncate">{label}</span><ExternalLink className="h-2.5 w-2.5 shrink-0" />
+          </span>
         </a>
       ))}
       {unlinked.length > 0 && <span className="break-words text-xs text-subtext">{unlinked.join(' · ')}</span>}
@@ -194,6 +197,8 @@ export function HistoryView() {
     addToOfflineQueue,
     syncOfflineQueue,
     deletedOrderIds,
+    viewStack,
+    isOnline,
     historyDeliveryFilter,
     setHistoryDeliveryFilter,
     historyPendingTimeFilter,
@@ -232,9 +237,16 @@ export function HistoryView() {
   const pendingTimeFilter = historyPendingTimeFilter;
   const setPendingTimeFilter = setHistoryPendingTimeFilter;
 
-  const [activeTab, setActiveTab] = useState<'local' | 'remote' | 'drafts' | 'trash'>('local');
+  const [activeTab, setActiveTab] = useState<'local' | 'drafts' | 'trash'>('local');
   const [searchQuery, setSearchQuery] = useState('');
   const [remoteResults, setRemoteResults] = useState<any[]>([]);
+  const [remoteResultQuery, setRemoteResultQuery] = useState('');
+  const [searchRetry, setSearchRetry] = useState(0);
+  const searchRequest = useRef(0);
+  const normalizedQuery = searchQuery.trim();
+  const isOrderSearch = activeTab === 'local' && Boolean(normalizedQuery);
+  const matchingCloudOrders = remoteResultQuery === normalizedQuery ? remoteResults : [];
+  const historyVisible = viewStack[viewStack.length - 1] === 'history';
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [showDbSettings, setShowDbSettings] = useState(false);
@@ -293,6 +305,12 @@ export function HistoryView() {
     const reconciled = reconcileOrdersByUniqueId(history);
     return reconciled.filter(Boolean).filter((item) => {
       if (item.state?.isDeleted) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        return String(item.state?.customerName || item.state?.name || '').toLowerCase().includes(q) ||
+          [item.id, item.state?.orderId, ...(item.state?.previousOrderIds || [])].some(id => String(id || '').toLowerCase().includes(q)) ||
+          matchesPhoneSearch(item.state?.customerPhone || item.state?.phone, q);
+      }
       if (deliveryFilter === 'delivered') {
         const due = getOrderDueTimestamp(item);
         if (!item.state?.isDelivered || due === null ||
@@ -331,14 +349,6 @@ export function HistoryView() {
         if (pendingTimeFilter === '3days' && orderDateTs !== day3Ts) return false;
       }
       
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase().trim();
-        const nameMatch = String(item.state?.customerName || '').toLowerCase().includes(query);
-        const idMatch = String(item.state?.orderId || '').toLowerCase().includes(query);
-        const phoneMatch = matchesPhoneSearch(item.state?.customerPhone || item.state?.phone, query);
-        if (!nameMatch && !idMatch && !phoneMatch) return false;
-      }
-
       return true;
     }).sort((a, b) => {
       const aDelivered = !!a.state?.isDelivered;
@@ -1154,7 +1164,7 @@ export function HistoryView() {
     });
   };
 
-  const handleRemoteSearch = async () => {
+  const handleRemoteSearch = useCallback(async (q: string, requestId: number) => {
     const activeConfigs = new Map<string, Map<string, string>>();
     for (const sheet of annualSheets) {
       const id = extractSheetIdUtil(sheet.spreadsheetId);
@@ -1164,112 +1174,88 @@ export function HistoryView() {
       endpoints.set(url, sheet.year);
       activeConfigs.set(id, endpoints);
     }
+    const allMatches: any[] = [];
+    let unavailable = 0;
+    const isHandle = q.startsWith('@');
+    const remoteQuery = isHandle ? q.replace(/^@+/, '').trim() : q;
+    await Promise.all(Array.from(activeConfigs, async ([spreadsheetId, endpoints]) => {
+      for (const [scriptUrl, year] of endpoints) {
+        if (requestId !== searchRequest.current) return;
+        try {
+          const url = new URL(scriptUrl);
+          url.searchParams.set('action', 'search_database');
+          url.searchParams.set('spreadsheetId', spreadsheetId);
+          url.searchParams.set('query', remoteQuery);
+          const data = await smartFetchGoogleScript(url, 12_000);
+          if (data.status !== 'success' || !Array.isArray(data.orders)) continue;
+          const blocked = new Set(deletedOrderIdsRef.current.map(id => String(id || '').trim().toLowerCase()));
+          for (const row of data.orders) {
+            if (isHandle && !matchesPhoneSearch(row.phone, q)) continue;
+            const generatedId = row.orderId || ('SYNC-' + [row.name, row.phone, row.due].join('-')).replace(/[^a-zA-Z0-9-]/g, '');
+            if (blocked.has(String(generatedId).toLowerCase())) continue;
+            allMatches.push({ ...row, generatedId, spreadsheetId, scriptUrl, sheetName: row.sheetName || year });
+          }
+          return;
+        } catch { /* Try the configured endpoint fallback for this Sheet. */ }
+      }
+      unavailable++;
+    }));
+    if (requestId !== searchRequest.current) return;
 
-    if (activeConfigs.size === 0) {
-      setAlertMsg({
-        type: 'error',
-        message: appLanguage === 'ms'
-          ? 'Sila tetapkan sekurang-kurangnya satu Spreadsheet ID dan Pautan Apps Script di dalam Tetapan sebelum mencari.'
-          : 'Please set at least one Spreadsheet ID and Apps Script URL in settings before searching.'
-      });
-      setShowDbSettings(true);
+    // A copied row can be found in more than one annual workbook. Collapse
+    // exact copies across workbooks, not conflicting records or same-sheet IDs.
+    const preferredSheet = new Map(historyRef.current.map(item => [
+      String(item.state?.orderId || item.id || '').trim().toLowerCase(),
+      item.state?.spreadsheetId,
+    ]));
+    const unique: any[] = [];
+    for (const row of allMatches) {
+      const id = String(row.orderId || '').trim().toLowerCase();
+      const duplicate = id ? unique.findIndex(other =>
+        other.spreadsheetId !== row.spreadsheetId &&
+        String(other.orderId || '').trim().toLowerCase() === id &&
+        String(other.name || '').trim().toLowerCase() === String(row.name || '').trim().toLowerCase() &&
+        String(other.order || '').trim().toLowerCase() === String(row.order || '').trim().toLowerCase() &&
+        String(other.due || '').trim() === String(row.due || '').trim()
+      ) : -1;
+      if (duplicate < 0) unique.push(row);
+      else if (row.spreadsheetId === preferredSheet.get(id)) unique[duplicate] = row;
+    }
+    setRemoteResults(unique);
+    setRemoteResultQuery(q);
+    setSearchError(unavailable || !activeConfigs.size
+      ? (appLanguage === 'ms' ? 'Sebahagian Order List tidak dapat dicari.' : 'Some Order Lists could not be searched.')
+      : '');
+    setIsSearching(false);
+  }, [annualSheets, globalScriptUrl, appLanguage]);
+
+  useEffect(() => {
+    const requestId = ++searchRequest.current;
+    setIsSearching(false);
+    setSearchError('');
+    if (!isOrderSearch) {
+      setRemoteResults([]);
+      setRemoteResultQuery('');
       return;
     }
-
-    const q = searchQuery.trim();
-    if (!q) return;
-    const phoneSearch = !!getPhoneSearchDigits(q);
-    const lowerQuery = q.toLowerCase();
-    const cleanUsernameQuery = q.replace(/^@+/, '').trim();
-    const isAtUsernameSearch = !phoneSearch && q.startsWith('@') && cleanUsernameQuery.length > 0;
-    const remoteQuery = isAtUsernameSearch ? cleanUsernameQuery : q;
-
-    setIsSearching(true);
-    setSearchError('');
+    if (!historyVisible) return;
     setRemoteResults([]);
+    setRemoteResultQuery('');
+    if (!isOnline) return;
+    const q = normalizedQuery;
+    // Short or partial inputs still match device records without scanning Sheets.
+    const numeric = /^[+\d\s().-]+$/.test(q);
+    if (numeric ? !getPhoneSearchDigits(q) : q.replace(/^@+/, '').length < 3) return;
+    setIsSearching(true);
+    const timer = window.setTimeout(() => { void handleRemoteSearch(q, requestId); }, 550);
+    return () => { window.clearTimeout(timer); ++searchRequest.current; };
+  }, [isOrderSearch, historyVisible, isOnline, normalizedQuery, searchRetry, handleRemoteSearch]);
 
-    const allMatchedOrders: any[] = [];
-    const errors: string[] = [];
-
-    try {
-      await Promise.all(
-        Array.from(activeConfigs, async ([sId, endpoints]) => {
-          let failure = '';
-          for (const [sUrl, year] of endpoints) {
-            try {
-              const url = new URL(sUrl);
-
-              url.searchParams.append('action', phoneSearch ? 'get_dashboard_orders' : 'search_database');
-              url.searchParams.append('spreadsheetId', sId);
-              if (!phoneSearch) url.searchParams.append('query', remoteQuery);
-
-              const data = await smartFetchGoogleScript(url);
-
-              if (data.status === 'success' && Array.isArray(data.orders)) {
-                const matches = phoneSearch
-                  ? data.orders.filter((order: any) =>
-                      matchesPhoneSearch(order.phone, q) ||
-                      String(order.name || '').toLowerCase().includes(lowerQuery) ||
-                      String(order.orderId || '').toLowerCase().includes(lowerQuery)
-                    )
-                  : isAtUsernameSearch
-                  ? data.orders.filter((order: any) =>
-                      matchesPhoneSearch(order.phone, q) ||
-                      String(order.orderId || '').toLowerCase().includes(lowerQuery)
-                    )
-                  : data.orders;
-                const annotated = matches.map((o: any) => {
-                  const genId = o.orderId || `SYNC-${o.name || 'UNKNOWN'}-${o.phone || ''}-${o.due || ''}`
-                     .replace(/\s+/g, '-')
-                     .replace(/[^a-zA-Z0-9-]/g, '');
-                  return {
-                    ...o,
-                    generatedId: genId,
-                    sheetName: o.sheetName || year,
-                    spreadsheetId: sId,
-                    scriptUrl: sUrl
-                  };
-                }).filter((o: any) => {
-                  return !deletedOrderIds.includes(o.generatedId) && !deletedOrderIds.includes(o.orderId);
-                });
-                allMatchedOrders.push(...annotated);
-                return;
-              } else {
-                failure = `${year}: ${data.message || 'Error'}`;
-              }
-            } catch (err: any) {
-              failure = `${year}: ${err.message || String(err)}`;
-            }
-          }
-          if (failure) errors.push(failure);
-        })
-      );
-
-      setRemoteResults(allMatchedOrders);
-
-      if (allMatchedOrders.length === 0) {
-        if (errors.length > 0) {
-          setSearchError(
-            appLanguage === 'ms'
-              ? `Carian ralat:\n${errors.join('\n')}`
-              : `Search errors:\n${errors.join('\n')}`
-          );
-        } else {
-          setSearchError(
-            appLanguage === 'ms'
-              ? 'Tiada padanan dijumpai di Google Sheets tahunan.'
-              : 'No matching records found across the annual Google Sheets.'
-          );
-        }
-      } else if (errors.length > 0) {
-        console.warn('Some sheet searches failed:', errors);
-      }
-    } catch (err: any) {
-      setSearchError(appLanguage === 'ms' ? 'Carian gagal: ' + String(err) : 'Search failed: ' + String(err));
-    } finally {
-      setIsSearching(false);
-    }
-  };
+  const cloudOrderIds = useMemo(() => new Set(matchingCloudOrders.map(row => String(row.orderId || '').trim().toLowerCase()).filter(Boolean)), [remoteResults, remoteResultQuery, normalizedQuery]);
+  const visibleLocalOrders = isOrderSearch ? localizedHistoryItems.filter(item => {
+    const ids = [item.state?.orderId, item.id, ...(item.state?.previousOrderIds || [])];
+    return !ids.some(id => cloudOrderIds.has(String(id || '').trim().toLowerCase()));
+  }) : localizedHistoryItems;
 
   const handleLoadRemoteOrder = (orderData: any) => {
     const generatedOrderId =
@@ -1285,7 +1271,8 @@ export function HistoryView() {
       (Array.isArray(item.state?.previousOrderIds) && item.state.previousOrderIds.includes(generatedOrderId))
     );
 
-    if (localMatch) {
+    if (localMatch && !['synced', undefined].includes(localMatch.state?.syncStatus)) {
+      // Don't replace pending device edits with a search snapshot.
       loadOrder(localMatch);
       return;
     }
@@ -1294,6 +1281,8 @@ export function HistoryView() {
 
     const stateToApply: AppState = {
       ...INITIAL_STATE,
+      ...localMatch?.state,
+      syncStatus: 'synced',
       isDelivered: !!orderData.isDelivered,
       spreadsheetId: orderData.spreadsheetId || state.spreadsheetId,
       customerName: orderData.name,
@@ -1312,12 +1301,13 @@ export function HistoryView() {
       mainType: parseMainType(orderData.order),
       isEditMode: isEditOrderValue(orderData.order),
       subType: '',
-      customerInfo: ''
+      customerInfo: '',
+      itemPrice: extractPendapatanValue(orderData),
     };
 
     const mockHistoryItem = {
-      id: generatedOrderId,
-      timestamp: Date.now(),
+      id: localMatch?.id || generatedOrderId,
+      timestamp: localMatch?.timestamp || Date.now(),
       state: stateToApply,
       messages: []
     };
@@ -1514,16 +1504,7 @@ export function HistoryView() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  if (activeTab === 'remote') {
-                    handleRemoteSearch();
-                  } else {
-                    // Optional: maybe auto-switch to remote if searching? 
-                    // For now, just allow filtering local.
-                  }
-                }
-              }}
+              aria-label={appLanguage === 'ms' ? 'Cari tempahan' : 'Search orders'}
               placeholder={appLanguage === 'ms' ? 'Cari nama, Order ID, no. telefon, atau username...' : 'Search name, Order ID, phone, or username...'}
               className="w-full h-11 bg-gray-100/80 dark:bg-zinc-900/50 rounded-xl pl-10 pr-10 font-bold text-text border border-transparent outline-none focus:bg-white dark:focus:bg-zinc-900 focus:border-primary/50 focus:ring-2 ring-primary/10 transition-all text-[11px] sm:text-xs placeholder:text-gray-400 placeholder:font-medium"
             />
@@ -1540,21 +1521,12 @@ export function HistoryView() {
           </div>
           <button
             type="button"
-            onClick={() => {
-              if (activeTab === 'remote') {
-                handleRemoteSearch();
-              } else {
-                handleGlobalSync(false);
-              }
-            }}
+            onClick={() => isOrderSearch ? setSearchRetry(value => value + 1) : handleGlobalSync(false)}
             disabled={refreshing || isSearching}
+            aria-label={appLanguage === 'ms' ? 'Muat semula' : 'Refresh'}
             className="w-11 h-11 bg-gray-100/80 dark:bg-zinc-900/50 text-subtext hover:bg-gray-200 dark:hover:bg-zinc-800 active:scale-95 flex items-center justify-center rounded-xl transition-all duration-200 shadow-sm"
           >
-            {activeTab === 'remote' ? (
-              isSearching ? <RefreshCcw className="w-4 h-4 animate-spin text-primary" /> : <Search className="w-4 h-4" />
-            ) : (
-              <RefreshCcw className={`w-4 h-4 ${refreshing ? 'animate-spin text-primary' : ''}`} />
-            )}
+            <RefreshCcw className={cn('h-4 w-4', (refreshing || isSearching) && 'animate-spin text-primary')} />
           </button>
         </div>
 
@@ -1587,21 +1559,6 @@ export function HistoryView() {
           <button
             type="button"
             onClick={() => {
-              setActiveTab('remote');
-              setSearchError('');
-            }}
-            className={`flex-1 text-center text-[10px] sm:text-xs font-bold py-2 px-1 rounded-lg transition-all duration-200 flex items-center justify-center space-x-1 ${
-              activeTab === 'remote'
-                ? 'bg-white text-primary shadow-sm'
-                : 'text-subtext/70 hover:text-text hover:bg-white/40'
-            }`}
-          >
-            <Database className="w-3.5 h-3.5" />
-            <span className="truncate">{appLanguage === 'ms' ? 'Cari Cloud' : 'Cloud Search'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
               setActiveTab('trash');
             }}
             className={`flex-1 text-center text-[10px] sm:text-xs font-bold py-2 px-1 rounded-lg transition-all duration-200 flex items-center justify-center space-x-1 ${
@@ -1624,7 +1581,7 @@ export function HistoryView() {
         </div>
         {activeTab === 'local' && (
           <div className="space-y-4">
-            {history.filter(item => !item.state?.isDeleted).length === 0 ? (
+            {!isOrderSearch && history.filter(item => !item.state?.isDeleted).length === 0 ? (
               <div className="flex flex-col items-center justify-center py-20 text-subtext space-y-4">
                 <Clock className="w-16 h-16 opacity-50" />
                 <p className="font-bold">
@@ -1644,7 +1601,7 @@ export function HistoryView() {
               <div className="space-y-4">
                 {/* No local search input here anymore, moved to top */}
 
-            <div className="flex bg-gray-100 p-1 rounded-xl">
+            {!isOrderSearch && <div className="flex bg-gray-100 p-1 rounded-xl">
               {(['all', 'pending', 'delivered'] as const).map((filterOpt) => {
                 const isActive = deliveryFilter === filterOpt;
                 let label = '';
@@ -1671,9 +1628,9 @@ export function HistoryView() {
                   </button>
                 );
               })}
-            </div>
+            </div>}
 
-            {deliveryFilter !== 'delivered' && (
+            {!isOrderSearch && deliveryFilter !== 'delivered' && (
               <div className="grid grid-cols-4 gap-1.5 mb-1.5">
                 <button
                   type="button"
@@ -1755,9 +1712,10 @@ export function HistoryView() {
             )}
 
             {(() => {
-              const matchedItems = localizedHistoryItems;
+              const matchedItems = visibleLocalOrders;
 
               if (matchedItems.length === 0) {
+                if (isOrderSearch) return null;
                 return (
                   <div className="flex flex-col items-center justify-center py-16 text-subtext bg-surface border border-dashed border-gray-200 rounded-2xl">
                     <Clock className="w-12 h-12 mb-3 opacity-30" />
@@ -2197,24 +2155,8 @@ export function HistoryView() {
       </div>
     )}
 
-    {activeTab === 'remote' && (
-      <div className="space-y-4 mt-2.5">
-        <div className="bg-surface border border-gray-100 p-4 rounded-xl shadow-sm space-y-3">
-          <button
-            type="button"
-            onClick={handleRemoteSearch}
-            disabled={isSearching || !searchQuery.trim()}
-            className="w-full h-11 bg-primary text-white font-bold rounded-xl flex items-center justify-center space-x-2 active:scale-[0.98] transition-all disabled:opacity-50 text-xs shadow-sm"
-          >
-            {isSearching ? (
-              <RefreshCcw className="w-3.5 h-3.5 animate-spin text-white" />
-            ) : (
-              <Search className="w-3.5 h-3.5" />
-            )}
-            <span>{appLanguage === 'ms' ? 'Cari Database Cloud' : 'Search Cloud Database'}</span>
-          </button>
-        </div>
-
+    {activeTab === 'local' && (!isOrderSearch || searchError) && (
+      <div className="space-y-2 mt-3">
         {/* Pautan & Tetapan Database (3 Tahun) */}
         <div className="bg-surface border border-gray-100 rounded-xl shadow-sm overflow-hidden transition-all duration-200">
           <button
@@ -2489,44 +2431,22 @@ export function HistoryView() {
           )}
         </div>
 
-        {searchError && (
-          <div className="p-3 bg-red-50 text-red-700 rounded-xl text-xs font-semibold border border-red-100 flex items-center space-x-2 animate-fade-in">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-500" />
-            <span>{searchError}</span>
-          </div>
-        )}
+      </div>
+    )}
 
+    {isOrderSearch && (
+      <div aria-label={appLanguage === 'ms' ? 'Hasil carian tempahan' : 'Order search results'} className="space-y-2">
+        {searchError && <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">{searchError}</p>}
         {isSearching && (
-          <div className="flex flex-col items-center justify-center py-16 text-subtext">
-            <RefreshCcw className="w-7 h-7 mb-3 animate-spin text-primary opacity-80" />
-            <p className="font-bold text-xs select-none">
-              {appLanguage === 'ms' ? 'Sedang mencari di lembaran tahunan...' : 'Searching across annual sheets...'}
-            </p>
-          </div>
+          <p role="status" className="flex items-center gap-2 px-2 text-xs text-subtext">
+            <RefreshCcw className="h-3.5 w-3.5 animate-spin text-primary" />
+            {appLanguage === 'ms' ? 'Menyemak Order List…' : 'Checking the Order Lists…'}
+          </p>
         )}
+        {matchingCloudOrders.length > 0 && (
+          <div className="space-y-2">
+            {matchingCloudOrders.map((item, idx) => {
 
-        {!isSearching && remoteResults.length > 0 && (
-          <div className="space-y-2.5 animate-fade-in-up">
-            <div className="flex items-center justify-between pl-1">
-              <p className="text-[10px] font-bold text-subtext uppercase tracking-widest">
-                {appLanguage === 'ms' 
-                  ? `Hasil Carian (${remoteResults.length} Rekod)` 
-                  : `Search Results (${remoteResults.length} Records)`}
-              </p>
-              <button 
-                type="button"
-                onClick={() => {
-                  setRemoteResults([]);
-                  setSearchQuery('');
-                }}
-                className="text-[10px] font-bold text-red-500 hover:text-red-700 bg-red-50 hover:bg-red-100 uppercase tracking-widest px-2 py-1 rounded transition-colors flex flex-shrink-0 items-center justify-center"
-                id="btn-clear-search"
-              >
-                {appLanguage === 'ms' ? 'Padam Carian' : 'Clear Results'}
-              </button>
-            </div>
-
-            {remoteResults.map((item, idx) => {
               const isDelivered = !!item.isDelivered;
               const orderId = item.orderId || item.generatedId || `SYNC-TMP-${idx}`;
               const sheetOrderId = String(item.orderId || '').trim();
@@ -2757,15 +2677,12 @@ export function HistoryView() {
           </div>
         )}
 
-        {!isSearching && remoteResults.length === 0 && !searchError && (
-          <div className="flex flex-col items-center justify-center py-20 text-subtext animate-fade-in-up">
-            <Search className="w-16 h-16 mb-4 opacity-30 animate-pulse" />
-            <p className="font-bold text-center text-xs text-text/60 md:max-w-[260px] leading-relaxed">
-              {appLanguage === 'ms' 
-                ? 'Masukkan nama, Order ID, atau No. telefon untuk mencari di lembaran tahunan.' 
-                : 'Enter customer name, Order ID, or Phone No to search across annual sheets.'}
-            </p>
-          </div>
+        {!isSearching && visibleLocalOrders.length === 0 && matchingCloudOrders.length === 0 && (
+          <p className="rounded-xl border border-dashed border-gray-200 p-5 text-center text-sm text-subtext">
+            {!isOnline
+              ? (appLanguage === 'ms' ? 'Tiada pada peranti ini. Sambung internet untuk semak Order List.' : 'No device matches. Go online to check the Order Lists.')
+              : (appLanguage === 'ms' ? 'Tiada tempahan yang dijumpai.' : 'No matching orders found.')}
+          </p>
         )}
       </div>
     )}
