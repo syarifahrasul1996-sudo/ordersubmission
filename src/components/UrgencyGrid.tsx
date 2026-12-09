@@ -60,7 +60,7 @@ export function UrgencyGrid({ mode, compact = false }: UrgencyGridProps) {
   const options = configs[mode];
 
   return (
-    <div className={cn("grid gap-2 sm:gap-2.5", compact ? "grid-cols-3" : "grid-cols-2")} role="radiogroup">
+    <div className={cn("grid gap-2 sm:gap-2.5", compact && mode === "new" ? "grid-cols-6" : "grid-cols-2")} role="radiogroup">
       {options.map(opt => {
         const isSelected = state.urgency === opt.id;
         let bgClass = "bg-surface text-text hover:bg-gray-200/50 dark:hover:bg-gray-800/40";
@@ -96,7 +96,8 @@ export function UrgencyGrid({ mode, compact = false }: UrgencyGridProps) {
               "rounded-[14px] flex flex-col items-center justify-center transition-all active:scale-[0.98] text-center",
               compact ? "min-h-12 px-1 py-1" : "h-[58px] sm:h-[62px]",
               bgClass,
-              opt.id === 'bajet' && 'col-span-2',
+              ((compact && mode === 'new') || opt.id === 'bajet') && 'col-span-2',
+              compact && mode === 'new' && opt.id === 'noturgent' && 'col-start-2',
               shadowClass
             )}
           >

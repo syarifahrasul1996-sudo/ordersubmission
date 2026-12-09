@@ -105,19 +105,19 @@ export function ResumeFormFieldsView() {
       {!state.isEditMode && (
         <section>
           <h2 className="text-xs font-black uppercase tracking-widest mb-1.5 text-gray-400">{appLanguage === 'ms' ? 'Add-ons (Pilihan)' : 'Add-ons (Optional)'}</h2>
-          <div className="grid grid-cols-3 items-start gap-1.5">
+          <div className="flex flex-col gap-1.5">
             
             {/* Soft Copy Word */}
-            <div className={cn("min-w-0 space-y-1.5", isMulti && state.addons.includes('Soft Copy Word') && "col-span-3")}>
+            <div className="min-w-0 space-y-1.5">
               <button 
                 type="button" aria-pressed={state.addons.includes('Soft Copy Word')}
                 onClick={() => toggleAddon('Soft Copy Word')}
                 className={cn(
-                  "w-full min-h-11 px-1.5 py-1.5 rounded-xl flex gap-1 justify-center items-center transition-colors border border-transparent text-center",
+                  "w-full min-h-11 px-3 py-1.5 rounded-xl flex gap-2 justify-between items-center transition-colors border border-transparent text-left",
                   state.addons.includes('Soft Copy Word') ? "bg-primary text-white shadow-md font-bold" : "bg-surface font-semibold text-text"
                 )}
               >
-                <span className="text-xs leading-tight sm:text-sm">Word <span className="block sm:inline">(+RM{RESUME_WORD_PRICE})</span></span>
+                <span className="text-xs leading-tight sm:text-sm">Word (+RM{RESUME_WORD_PRICE})</span>
                 <CheckCircle2 className={cn("w-4 h-4 shrink-0 transition-opacity", state.addons.includes('Soft Copy Word') ? "opacity-100" : "opacity-20")} />
               </button>
               {state.addons.includes('Soft Copy Word') && isMulti && (
@@ -142,12 +142,12 @@ export function ResumeFormFieldsView() {
             </div>
 
             {/* Cover Letter */}
-            <div className={cn("min-w-0 space-y-1.5", isMulti && state.addons.includes('Cover Letter') && "col-span-3")}>
+            <div className="min-w-0 space-y-1.5">
               <button 
                 type="button" aria-pressed={state.addons.includes('Cover Letter')}
                 onClick={() => toggleAddon('Cover Letter')}
                 className={cn(
-                  "w-full min-h-11 px-1.5 py-1.5 rounded-xl flex gap-1 justify-center items-center transition-colors border border-transparent text-center",
+                  "w-full min-h-11 px-3 py-1.5 rounded-xl flex gap-2 justify-between items-center transition-colors border border-transparent text-left",
                   state.addons.includes('Cover Letter') ? "bg-primary text-white shadow-md font-bold" : "bg-surface font-semibold text-text"
                 )}
               >
@@ -176,12 +176,12 @@ export function ResumeFormFieldsView() {
             </div>
 
             {/* Custom Addon */}
-            <div className={cn("min-w-0 space-y-1.5", state.addons.includes('Custom') && "col-span-3")}>
+            <div className="min-w-0 space-y-1.5">
               <button 
                 type="button" aria-pressed={state.addons.includes('Custom')}
                 onClick={() => toggleAddon('Custom')}
                 className={cn(
-                  "w-full min-h-11 px-1.5 py-1.5 rounded-xl flex gap-1 justify-center items-center transition-colors border border-transparent text-center",
+                  "w-full min-h-11 px-3 py-1.5 rounded-xl flex gap-2 justify-between items-center transition-colors border border-transparent text-left",
                   state.addons.includes('Custom') ? "bg-primary text-white shadow-md font-bold" : "bg-surface font-semibold text-text"
                 )}
               >
@@ -207,7 +207,7 @@ export function ResumeFormFieldsView() {
                   type="button" aria-pressed={state.addons.includes('Soft Copy Dua Bahasa')}
                 onClick={() => toggleAddon('Soft Copy Dua Bahasa')}
                   className={cn(
-                    "col-span-3 w-full min-h-11 px-1.5 py-1.5 rounded-xl flex gap-1 justify-center items-center transition-colors border border-transparent text-center",
+                    "w-full min-h-11 px-3 py-1.5 rounded-xl flex gap-2 justify-between items-center transition-colors border border-transparent text-left",
                     state.addons.includes('Soft Copy Dua Bahasa') ? "bg-primary text-white shadow-md font-bold" : "bg-surface font-semibold text-text"
                   )}
                 >
@@ -224,7 +224,7 @@ export function ResumeFormFieldsView() {
         <label htmlFor="resume-template" className="block text-xs font-black uppercase tracking-widest mb-1.5 text-gray-400">
           {appLanguage === 'ms' ? 'Template Resume' : 'Résumé Template'}
         </label>
-        <div className="grid grid-cols-3 gap-1.5 mb-1.5" role="group" aria-label={appLanguage === 'ms' ? 'Pilihan template' : 'Template shortcuts'}>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={appLanguage === 'ms' ? 'Pilihan template' : 'Template shortcuts'}>
           {templateOptions.map((option) => {
             const selected = state.template.trim().toUpperCase() === option;
             return (
@@ -233,12 +233,14 @@ export function ResumeFormFieldsView() {
                 type="button"
                 aria-pressed={selected}
                 onClick={() => setState(prev => ({ ...prev, template: option }))}
-                className={cn(
-                  'min-h-11 rounded-xl px-2 text-xs font-bold transition-colors',
-                  selected ? 'bg-primary text-white' : 'bg-surface text-text'
-                )}
+                className="inline-flex min-h-11 items-center rounded-lg focus-visible:outline-2 focus-visible:outline-primary"
               >
-                {option === 'L1' ? option : option === 'ASAL' ? 'Asal' : 'Custom'}
+                <span className={cn(
+                  'inline-flex h-8 min-w-12 items-center justify-center rounded-lg px-3 text-xs font-bold transition-colors',
+                  selected ? 'bg-primary text-white' : 'bg-surface text-text'
+                )}>
+                  {option === 'L1' ? option : option === 'ASAL' ? 'Asal' : 'Custom'}
+                </span>
               </button>
             );
           })}
