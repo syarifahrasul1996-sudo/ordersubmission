@@ -31,30 +31,29 @@ export function Header() {
 
   return (
     <>
-      <header className="sticky top-0 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-xl border-b border-gray-100 dark:border-zinc-800 px-4 sm:px-5 h-[calc(3.5rem+env(safe-area-inset-top))] sm:h-[calc(4rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] flex items-center justify-between shrink-0 z-40">
-        <div className="flex items-center">
+      <header className="sticky top-0 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-xl border-b border-gray-100 dark:border-zinc-800 px-4 sm:px-5 h-[calc(3.5rem+env(safe-area-inset-top))] sm:h-[calc(4rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] flex items-center gap-2 shrink-0 z-40">
+        <div className="flex min-w-0 flex-1 items-center">
           {showBack ? (
             <button 
               onClick={popView}
               aria-label="Kembali" 
-              className="w-10 h-10 flex items-center justify-center rounded-full active:bg-surface text-primary mr-1 active:scale-95 transition-all md:hover:bg-surface cursor-pointer"
+              className="w-10 h-10 shrink-0 flex items-center justify-center rounded-full active:bg-surface text-primary mr-1 active:scale-95 transition-all md:hover:bg-surface cursor-pointer"
             >
               <ChevronLeft className="w-6 h-6" />
             </button>
           ) : (
-            <img src="https://i.imgur.com/49kNDoe.png" alt="Logo" className="w-8 h-8 sm:w-9 sm:h-9 rounded-full mr-3 object-contain shadow-sm border border-gray-100 dark:border-zinc-800" />
+            <img src="https://i.imgur.com/49kNDoe.png" alt="Logo" className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-full mr-2 sm:mr-3 object-contain shadow-sm border border-gray-100 dark:border-zinc-800" />
           )}
-          <h1 className="text-lg sm:text-xl font-black text-text tracking-tight truncate">{title}</h1>
+          <h1 className="text-lg sm:text-xl font-black text-text tracking-tight min-w-0 truncate">{title}</h1>
         </div>
 
-        {showCounter && (
-          <div aria-live="polite" className="bg-primary text-white px-3.5 py-1.5 rounded-full text-xs font-black shadow-lg flex items-center">
-            <Clock className="w-3.5 h-3.5 mr-1" />
-            +{state.extraHours}h
-          </div>
-        )}
-
-        <div className="flex items-center space-x-1.5 sm:space-x-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          {showCounter && (
+            <div aria-live="polite" className="bg-primary text-white px-2 sm:px-3.5 py-1.5 rounded-full text-xs font-black shadow-lg flex shrink-0 items-center whitespace-nowrap">
+              <Clock className="w-3.5 h-3.5 mr-1" />
+              +{state.extraHours}h
+            </div>
+          )}
           {!isPrimaryTab && (
             <button 
               onClick={goHome}
