@@ -153,10 +153,10 @@ export function OthersView() {
   };
 
   return (
-    <div className="flex flex-col gap-4 p-4 sm:p-5 pb-6">
+    <div className="flex flex-col gap-4 p-4 sm:p-5 pb-[calc(env(safe-area-inset-bottom)+4.75rem)] animate-fade-in">
       {(!isOnline || queueSize > 0) && (
-        <p role="status" className="flex items-center gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
-          <WifiOff className="h-4 w-4 shrink-0" />
+        <p role="status" className="flex items-center gap-2 rounded-2xl bg-amber-500/10 border border-amber-500/20 p-3 text-xs font-semibold text-amber-800 dark:text-amber-300">
+          <WifiOff className="h-4 w-4 shrink-0 text-amber-600" />
           {!isOnline ? (ms ? 'Tiada internet.' : 'Offline.') : null}
           {queueSize > 0 ? (ms ? `${queueSize} perubahan belum disegerakkan.` : `${queueSize} changes waiting to sync.`) : null}
         </p>
@@ -172,63 +172,18 @@ export function OthersView() {
           </p>
           {resourceError && <p role="alert" className="text-xs text-red-600">{ms ? 'Pelayar tidak dapat menyimpan pautan.' : 'This browser could not save the links.'}</p>}
           <div className="flex gap-2">
-            <button type="button" onClick={saveResources} className="min-h-11 rounded-lg bg-primary px-3 text-sm font-bold text-white">{ms ? 'Simpan pautan' : 'Save shortcuts'}</button>
-            <button type="button" onClick={() => setPendingResources(null)} className="min-h-11 px-3 text-sm font-bold text-text">{ms ? 'Batal' : 'Cancel'}</button>
+            <button type="button" onClick={saveResources} className="min-h-10 rounded-xl bg-primary px-3 text-xs font-bold text-white">{ms ? 'Simpan pautan' : 'Save shortcuts'}</button>
+            <button type="button" onClick={() => setPendingResources(null)} className="min-h-10 px-3 text-xs font-bold text-text">{ms ? 'Batal' : 'Cancel'}</button>
           </div>
         </section>
       )}
-      <section className="space-y-2">
-        <h2 className="px-1 text-xs font-black uppercase tracking-wide text-subtext">{ms ? 'Pautan & Alat' : 'Links & Tools'}</h2>
-        <div className={card + ' divide-y divide-gray-200/60 dark:divide-zinc-800'}>
-          <div>
-            <div className="flex items-center">
-              {directoryHref ? (
-                <a href={directoryHref} target="_blank" rel="noopener noreferrer" className={row + ' flex-1'}>
-                  <FolderOpen className="h-4 w-4 text-primary" />
-                  {ms ? 'Direktori Template' : 'Template Directory'}
-                  <ExternalLink className="ml-auto h-4 w-4 text-subtext" />
-                </a>
-              ) : (
-                <button type="button" className={row} onClick={() => { setDirectoryInput(''); setDirectoryError(''); setEditingDirectory(!editingDirectory); }} aria-expanded={editingDirectory}>
-                  <FolderOpen className="h-4 w-4 text-primary" />
-                  {ms ? 'Direktori Template' : 'Template Directory'}
-                  <span className="ml-auto text-xs text-primary">{ms ? 'Tambah pautan' : 'Add link'}</span>
-                </button>
-              )}
-              {directory && !builtInDirectory && <button type="button" className="ml-1 min-h-11 px-2 text-xs font-bold text-primary" onClick={() => { setDirectoryInput(directory); setDirectoryError(''); setEditingDirectory(!editingDirectory); }} aria-expanded={editingDirectory}>{ms ? 'Edit pautan' : 'Edit link'}</button>}
-            </div>
-            {editingDirectory && !builtInDirectory && (
-              <form onSubmit={saveDirectory} className="space-y-2 px-2 pb-3" noValidate>
-                <label htmlFor="template-directory-url" className="block text-xs font-bold text-text">{ms ? 'Pautan Google Sheets' : 'Google Sheets link'}</label>
-                <input id="template-directory-url" type="url" autoComplete="off" value={directoryInput}
-                  onChange={e => { setDirectoryInput(e.target.value); setDirectoryError(''); }}
-                  className="min-h-11 w-full rounded-lg border border-gray-300 bg-background px-2 text-base text-text dark:border-zinc-700" />
-                {directoryError && <p role="alert" className="text-xs text-red-600">{directoryError}</p>}
-                <div className="flex flex-wrap items-center gap-2">
-                  <button type="submit" className="min-h-11 rounded-lg bg-primary px-3 text-sm font-bold text-white">{ms ? 'Simpan' : 'Save'}</button>
-                  <button type="button" className="min-h-11 px-2 text-sm font-bold text-text" onClick={() => setEditingDirectory(false)}>{ms ? 'Batal' : 'Cancel'}</button>
-                  <span className="text-xs text-subtext">{ms ? 'Disimpan pada peranti ini.' : 'Saved on this device.'}</span>
-                </div>
-              </form>
-            )}
-          </div>
-          {activeSheetUrl && <a className={row} href={activeSheetUrl} target="_blank" rel="noopener noreferrer">
-            <Database className="h-4 w-4 text-primary" /> {ms ? 'Buka Order List' : 'Open Order List'}
-            <ExternalLink className="ml-auto h-4 w-4 text-subtext" />
-          </a>}
-          <button type="button" className={row} onClick={() => pushView('contacts-sync')}>
-            <FileDown className="h-4 w-4 text-primary" /> {ms ? 'Eksport Kenalan (CSV)' : 'Export Contacts (CSV)'}
-            <ChevronRight className="ml-auto h-4 w-4 text-subtext" />
-          </button>
-        </div>
-      </section>
 
       {/* Main Settings Group */}
-      <div className="space-y-2">
-        <h4 className="text-[10px] font-black uppercase tracking-widest text-subtext ml-1.5">
+      <div className="space-y-1.5">
+        <h2 className="px-1 text-[10px] font-black uppercase tracking-widest text-subtext">
           {appLanguage === 'ms' ? 'Sistem & Keutamaan' : 'System & Preferences'}
-        </h4>
-        <div className="bg-surface rounded-2xl border border-gray-100/50 p-2.5 space-y-1.5 shadow-sm">
+        </h2>
+        <div className="bg-surface rounded-2xl border border-gray-100/60 dark:border-zinc-800 p-2 space-y-1 shadow-sm">
           {/* Language Row */}
           <div className="flex items-center justify-between p-2 rounded-xl hover:bg-gray-50/50 dark:hover:bg-zinc-900/50 transition-colors">
             <span className="text-xs font-bold text-text flex items-center gap-2">
@@ -295,39 +250,87 @@ export function OthersView() {
         </div>
       </div>
 
-
-      <section className={card + ' divide-y divide-gray-200/60 dark:divide-zinc-800'}>
-        {shortcutsByYear.length > 0 && (
+      <div className="space-y-1.5">
+        <h2 className="px-1 text-[10px] font-black uppercase tracking-widest text-subtext">{ms ? 'Pautan & Alat' : 'Links & Tools'}</h2>
+        <div className={card + ' divide-y divide-gray-100/60 dark:divide-zinc-800 py-1'}>
           <div>
-            <h2 className={row}>
-              <Database className="h-4 w-4 text-primary" /> Order List 2024–2027
-            </h2>
-            <div className="grid grid-cols-2 gap-2 px-2 pb-3">
-              {shortcutsByYear.map(s => (
-                <a key={s.year} href={getSpreadsheetUrl(s.id)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-background px-3 text-xs font-bold text-primary">
-                  Order List {s.year} <ExternalLink className="ml-auto h-3 w-3" />
+            <div className="flex items-center">
+              {directoryHref ? (
+                <a href={directoryHref} target="_blank" rel="noopener noreferrer" className={row + ' flex-1'}>
+                  <FolderOpen className="h-4 w-4 text-primary" />
+                  {ms ? 'Direktori Template' : 'Template Directory'}
+                  <ExternalLink className="ml-auto h-4 w-4 text-subtext" />
                 </a>
-              ))}
+              ) : (
+                <button type="button" className={row} onClick={() => { setDirectoryInput(''); setDirectoryError(''); setEditingDirectory(!editingDirectory); }} aria-expanded={editingDirectory}>
+                  <FolderOpen className="h-4 w-4 text-primary" />
+                  {ms ? 'Direktori Template' : 'Template Directory'}
+                  <span className="ml-auto text-xs text-primary">{ms ? 'Tambah pautan' : 'Add link'}</span>
+                </button>
+              )}
+              {directory && !builtInDirectory && <button type="button" className="ml-1 min-h-11 px-2 text-xs font-bold text-primary" onClick={() => { setDirectoryInput(directory); setDirectoryError(''); setEditingDirectory(!editingDirectory); }} aria-expanded={editingDirectory}>{ms ? 'Edit pautan' : 'Edit link'}</button>}
             </div>
+            {editingDirectory && !builtInDirectory && (
+              <form onSubmit={saveDirectory} className="space-y-2 px-2 pb-3" noValidate>
+                <label htmlFor="template-directory-url" className="block text-xs font-bold text-text">{ms ? 'Pautan Google Sheets' : 'Google Sheets link'}</label>
+                <input id="template-directory-url" type="url" autoComplete="off" value={directoryInput}
+                  onChange={e => { setDirectoryInput(e.target.value); setDirectoryError(''); }}
+                  className="min-h-10 w-full rounded-xl border border-gray-200 bg-background px-3 text-xs text-text dark:border-zinc-700" />
+                {directoryError && <p role="alert" className="text-xs text-red-600">{directoryError}</p>}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="submit" className="min-h-10 rounded-xl bg-primary px-3 text-xs font-bold text-white">{ms ? 'Simpan' : 'Save'}</button>
+                  <button type="button" className="min-h-10 px-2 text-xs font-bold text-text" onClick={() => setEditingDirectory(false)}>{ms ? 'Batal' : 'Cancel'}</button>
+                  <span className="text-[11px] text-subtext">{ms ? 'Disimpan pada peranti ini.' : 'Saved on this device.'}</span>
+                </div>
+              </form>
+            )}
           </div>
-        )}
-        {availableScript && (
-          <a className={row} href={`https://script.google.com/home/projects/${availableScript}/edit`} target="_blank" rel="noopener noreferrer">
-            <FolderOpen className="h-4 w-4 text-primary" /> {ms ? 'Apps Script Penyelarasan' : 'Order Sync Apps Script'}
+          {activeSheetUrl && <a className={row} href={activeSheetUrl} target="_blank" rel="noopener noreferrer">
+            <Database className="h-4 w-4 text-primary" /> {ms ? 'Buka Order List' : 'Open Order List'}
             <ExternalLink className="ml-auto h-4 w-4 text-subtext" />
-          </a>
-        )}
-        <details className="group">
-          <summary className={row + ' cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>
-            <Bell className="h-4 w-4 text-primary" /> {ms ? 'Bantuan Notifikasi' : 'Notification Help'}
-            <ChevronRight className="ml-auto h-4 w-4 text-subtext group-open:rotate-90" />
-          </summary>
-          <ol className="list-decimal space-y-2 pb-3 pl-7 pr-2 text-sm text-subtext">
-            <li>{ms ? 'Tekan ikon loceng, pilih Aktifkan Notifikasi, kemudian benarkan notifikasi.' : 'Open the bell menu, choose Enable Notifications, and allow notifications.'}</li>
-            <li>{ms ? 'Jika notifikasi tidak muncul, semak kebenaran notifikasi pada peranti.' : 'If alerts do not appear, check notification permissions on your device.'}</li>
-          </ol>
-        </details>
-      </section>
+          </a>}
+          <button type="button" className={row} onClick={() => pushView('contacts-sync')}>
+            <FileDown className="h-4 w-4 text-primary" /> {ms ? 'Eksport Kenalan (CSV)' : 'Export Contacts (CSV)'}
+            <ChevronRight className="ml-auto h-4 w-4 text-subtext" />
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <h2 className="px-1 text-[10px] font-black uppercase tracking-widest text-subtext">{ms ? 'Arkib & Bantuan' : 'Archives & Support'}</h2>
+        <div className={card + ' divide-y divide-gray-100/60 dark:divide-zinc-800 py-1'}>
+          {shortcutsByYear.length > 0 && (
+            <div>
+              <div className={row + ' pointer-events-none'}>
+                <Database className="h-4 w-4 text-primary" /> Order List 2024–2027
+              </div>
+              <div className="grid grid-cols-2 gap-2 px-2 pb-3 pt-1">
+                {shortcutsByYear.map(s => (
+                  <a key={s.year} href={getSpreadsheetUrl(s.id)} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-background border border-gray-100 dark:border-zinc-800 px-3 text-xs font-bold text-primary hover:bg-gray-50">
+                    Order List {s.year} <ExternalLink className="ml-auto h-3 w-3 text-subtext" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+          {availableScript && (
+            <a className={row} href={`https://script.google.com/home/projects/${availableScript}/edit`} target="_blank" rel="noopener noreferrer">
+              <FolderOpen className="h-4 w-4 text-primary" /> {ms ? 'Apps Script Penyelarasan' : 'Order Sync Apps Script'}
+              <ExternalLink className="ml-auto h-4 w-4 text-subtext" />
+            </a>
+          )}
+          <details className="group">
+            <summary className={row + ' cursor-pointer list-none [&::-webkit-details-marker]:hidden'}>
+              <Bell className="h-4 w-4 text-primary" /> {ms ? 'Bantuan Notifikasi' : 'Notification Help'}
+              <ChevronRight className="ml-auto h-4 w-4 text-subtext group-open:rotate-90 transition-transform" />
+            </summary>
+            <ol className="list-decimal space-y-1.5 pb-3 pl-7 pr-2 text-xs text-subtext leading-relaxed">
+              <li>{ms ? 'Tekan ikon loceng, pilih Aktifkan Notifikasi, kemudian benarkan notifikasi.' : 'Open the bell menu, choose Enable Notifications, and allow notifications.'}</li>
+              <li>{ms ? 'Jika notifikasi tidak muncul, semak kebenaran notifikasi pada peranti.' : 'If alerts do not appear, check notification permissions on your device.'}</li>
+            </ol>
+          </details>
+        </div>
+      </div>
     </div>
   );
 }

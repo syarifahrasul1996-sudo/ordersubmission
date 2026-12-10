@@ -81,11 +81,11 @@ function OrderCardDocuments({ value }: { value: string }) {
   }
   if (pending) unlinked.push(pending);
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5" onClick={e => e.stopPropagation()}>
+    <div className="flex min-w-0 flex-wrap items-center gap-1" onClick={e => e.stopPropagation()}>
       {[...links].map(([href, label]) => (
         <a key={href} href={href} target="_blank" rel="noopener noreferrer" title={label}
-          className="inline-flex min-h-9 max-w-full items-center rounded-md text-[11px] font-semibold text-blue-700 dark:text-blue-300">
-          <span className="inline-flex h-7 min-w-0 items-center gap-1 rounded-md border border-blue-200/70 bg-blue-50/50 px-2 hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/30">
+          className="inline-flex max-w-full items-center rounded text-[10px] font-semibold text-blue-700 dark:text-blue-300">
+          <span className="inline-flex h-5 min-w-0 items-center gap-1 rounded border border-blue-200/70 bg-blue-50/50 px-1.5 hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/30">
             <span className="truncate">{label}</span><ExternalLink className="h-2.5 w-2.5 shrink-0" />
           </span>
         </a>
