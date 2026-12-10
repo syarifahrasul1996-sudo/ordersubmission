@@ -41,7 +41,8 @@ export interface AppState {
   bayaran?: number;
   hasThreeHourChecked?: boolean;
   threeHourAlerted?: boolean;
-  syncStatus?: 'saved_locally' | 'syncing' | 'synced' | 'failed' | 'sent_unverified';
+  syncStatus?: 'saved_locally' | 'queued' | 'syncing' | 'synced' | 'failed' | 'sent_unverified';
+  syncOrderWritePending?: boolean;
   syncLastAttempt?: number;
   syncLastSuccess?: number;
   syncFailCount?: number;

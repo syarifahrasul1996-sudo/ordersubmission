@@ -78,6 +78,7 @@ export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (i
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  const [hasSheetData, setHasSheetData] = useState(false);
 
   const [annualSheets, setAnnualSheets] = useState(() => getAnnualSheets());
   const [globalScriptUrl, setGlobalScriptUrl] = useState(() => getGlobalScriptUrl());
@@ -114,6 +115,7 @@ export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (i
       if (version !== refreshVersion.current) return;
       const seen = new Set<string>();
       const rows = Array.from(sources.keys()).flatMap(key => sheetCache.current.get(key)?.orders || []);
+      setHasSheetData(Array.from(sources.keys()).some(key => sheetCache.current.has(key)));
       setRemoteOrders(rows.filter(order => {
         const id = String(order.orderId || '').trim();
         if (!id) return true;
@@ -933,19 +935,20 @@ export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (i
         </div>
       </div>
 
-      {error ? (
-        <div className="bg-red-50 text-red-600 p-4 rounded-xl flex border border-red-100 shadow-sm leading-relaxed text-sm">
+      {error && (
+        <div role="status" className="bg-amber-50 text-amber-900 p-4 rounded-xl flex border border-amber-100 shadow-sm leading-relaxed text-sm">
           <AlertCircle className="w-5 h-5 mr-3 shrink-0 mt-0.5" />
-          <p>{error}</p>
+          <p>{error} {appLanguage === 'ms' ? 'Angka daripada data yang tersedia mungkin tidak lengkap.' : 'Figures from available data may be incomplete.'}</p>
         </div>
-      ) : isLoading && remoteOrders.length === 0 ? (
+      )}
+      {isLoading && !hasSheetData ? (
         <div className="bg-surface rounded-xl p-8 flex flex-col items-center justify-center border border-gray-100 shadow-sm mt-8">
           <RefreshCcw className="w-8 h-8 text-primary animate-spin mb-4" />
           <p className="text-gray-500 font-medium">
             {appLanguage === 'ms' ? 'Memuatkan data dari Google Sheets...' : 'Loading data from Google Sheets...'}
           </p>
         </div>
-      ) : (
+      ) : (!error || hasSheetData || history.some(item => !item.state?.isDeleted && item.state?.customerOrder)) ? (
         <>
           <div className="grid grid-cols-2 gap-3 mb-3">
             <div className="bg-surface border border-gray-100 rounded-xl p-3 shadow-sm flex flex-col justify-center">
@@ -1143,7 +1146,7 @@ export function DashboardView({ onIncomeByDayChange }: { onIncomeByDayChange: (i
             </div>
           </div>
         </>
-      )}
+      ) : null}
 
     </div>
     </>

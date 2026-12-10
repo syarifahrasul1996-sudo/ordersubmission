@@ -1,7 +1,7 @@
 import { getResumeQuote, hasResumeBudgetMarker, RESUME_BUDGET_LABEL, resumeTier, withResumeBudgetMarker } from '../utils/resumePricing';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { RefreshCcw, Save, Check, ExternalLink, LogOut, AlertCircle, ChevronDown, History, Trash2 } from 'lucide-react';
+import { RefreshCcw, Save, Check, ExternalLink, LogOut, AlertCircle, ChevronDown, History, Trash2, Clock as ClockIcon } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useAppContext } from '../AppContext';
 import { autoPrefixUsernameAt, formatPhoneUniversal, parseDateStringToTimestamp, normalizeUrgencyForSheet, deduplicateHistoryList, isTemporaryOrderId, normalizeNameStr, normalizePhoneDigits, parsePhoneAndUsername, parseMainType, isEditOrderValue } from '../utils';
@@ -13,7 +13,7 @@ import { safeGetLocalStorageJSON, safeSetLocalStorageJSON, safeRemoveLocalStorag
 import { generateOrderId, getSuggestedOrderDue } from '../utils/orderSubmission';
 
 export function CustomerInfoView() {
-  const { appLanguage, state, setState, goHome, viewStack, updateOrderHistoryState, updateSpecificHistoryItem, addToOfflineQueue, saveAsDraft: contextSaveAsDraft, deleteDraft, drafts, history, setHistory, resetOrderForm, deleteOrderFromHistory, deleteLocalOrderFromHistory, deletedOrderIds } = useAppContext();
+  const { appLanguage, state, setState, goHome, changeTab, setHistoryDeliveryFilter, setHistoryPendingTimeFilter, viewStack, updateOrderHistoryState, updateSpecificHistoryItem, addToOfflineQueue, saveAsDraft: contextSaveAsDraft, deleteDraft, drafts, history, setHistory, resetOrderForm, deleteOrderFromHistory, deleteLocalOrderFromHistory, deletedOrderIds } = useAppContext();
   const isActive = viewStack[viewStack.length - 1] === 'customer-info';
 
   const computeInitialValues = useCallback(() => {
@@ -190,7 +190,9 @@ export function CustomerInfoView() {
 
   const [spreadsheetId, setSpreadsheetId] = useState(state.spreadsheetId);
   const [isSaving, setIsSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [submitStatus, setSubmitStatus] = useState<'pending' | 'synced' | 'local' | 'queued' | 'unverified' | 'failed' | null>(null);
+  const submittedOrderRef = useRef('');
+  const saved = submitStatus !== null;
   const [errorMsg, setErrorMsg] = useState('');
   const [isInIframe, setIsInIframe] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
@@ -274,7 +276,8 @@ export function CustomerInfoView() {
   useEffect(() => {
     if (!isActive) {
       isSubmittedRef.current = false;
-      setSaved(false);
+      submittedOrderRef.current = '';
+      setSubmitStatus(null);
       setShowResumeBanner(false);
       return;
     }
@@ -292,7 +295,7 @@ export function CustomerInfoView() {
     }
 
     isInitializingRef.current = true;
-    setSaved(false);
+    setSubmitStatus(null);
     setIsSaving(false);
     setIsDeleting(false);
     setShowDeleteConfirm(false);
@@ -778,13 +781,14 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
       spreadsheetId: resolvedSpreadsheetId,
       scriptUrl: resolvedWebhookUrl,
       syncStatus: 'syncing',
+      syncOrderWritePending: true,
     });
     if (convertingDraftId) deleteDraft(convertingDraftId);
 
     setDueTimestamp(parsedTimestamp);
     setErrorMsg('');
     setIsSaving(true);
-    setSaved(false);
+    setSubmitStatus(null);
 
     try {
       // Columns: Checkbox, Nama, Phone Number, Order, Template, Bahasa, Add On, Jenis, Due, Link, Order ID
@@ -812,21 +816,20 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
 
       const hasCloudConfig = Boolean(resolvedSpreadsheetId && isValidAppsScriptUrl(resolvedWebhookUrl));
 
+      const showSaveStatus = (status: NonNullable<typeof submitStatus>) => {
+        isSubmittedRef.current = true;
+        submittedOrderRef.current = finalOrderId;
+        clearAllFields();
+        setSubmitStatus(status);
+      };
+
       if (!hasCloudConfig) {
         updateSpecificHistoryItem(finalOrderId, {
           syncStatus: 'saved_locally',
+          syncOrderWritePending: false,
           lastModifiedLocally: Date.now()
         });
-        isSubmittedRef.current = true;
-        clearAllFields();
-        setSaved(true);
-        showToastMessage(
-          appLanguage === 'ms'
-            ? 'Disimpan secara lokal! Tetapkan Sheet ID & Apps Script URL di Sejarah > Tetapan Database untuk sync awan.'
-            : 'Saved locally! Configure Sheet ID & Apps Script URL in History > Database Settings for cloud sync.'
-        );
-        setIsSaving(false);
-        setTimeout(() => goHome(), 1800);
+        showSaveStatus('local');
         return;
       }
 
@@ -840,28 +843,24 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
         spreadsheetId: resolvedSpreadsheetId
       };
 
-      // Offline check & queue
+      const retryLater = (status: 'queued' | 'failed') => {
+        const queued = addToOfflineQueue(payload, resolvedWebhookUrl, finalOrderId);
+        updateSpecificHistoryItem(finalOrderId, {
+          syncStatus: status === 'queued' && queued ? 'queued' : 'failed',
+          syncLastAttempt: Date.now()
+        });
+        return queued && status === 'queued' ? 'queued' : 'failed';
+      };
       if (!navigator.onLine) {
-        try {
-          addToOfflineQueue(payload, resolvedWebhookUrl, finalOrderId);
-          isSubmittedRef.current = true;
-          clearAllFields();
-          setSaved(true);
-          showToastMessage(appLanguage === 'ms' ? 'Luar Talian: Disimpan dalam Que & Ruangan Dipadam' : 'Offline: Saved to Queue & Fields Cleared');
-          setTimeout(() => goHome(), 1800);
-          return;
-        } catch (e) {
-          throw new Error('Failed to save to offline queue.');
-        }
+        showSaveStatus(retryLater('queued'));
+        return;
       }
 
-      // Optimistic instant response
-      isSubmittedRef.current = true;
-      clearAllFields();
-      setSaved(true);
-      showToastMessage(appLanguage === 'ms' ? 'Berjaya dihantar & ruangan maklumat dipadam!' : 'Successfully submitted & fields cleared!');
-      setIsSaving(false);
-      setTimeout(() => goHome(), 1500);
+      // The local copy is already saved, but Google Sheets has not confirmed the write.
+      showSaveStatus('pending');
+      const showResult = (status: NonNullable<typeof submitStatus>) => {
+        if (submittedOrderRef.current === finalOrderId) setSubmitStatus(status);
+      };
 
       // Perform background POST-only update_order mutation
       postToGoogleScript<{ status: string; message?: string; orderId?: string; isUpgraded?: boolean }>(
@@ -900,6 +899,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
                         historyId: returnedId,
                         ...(mergedPrev.length > 0 ? { previousOrderIds: mergedPrev } : {}),
                         syncStatus: 'synced',
+                        syncOrderWritePending: false,
                         syncLastSuccess: Date.now(),
                         lastModifiedLocally: Date.now()
                       }
@@ -911,32 +911,25 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
             } else {
               updateSpecificHistoryItem(finalOrderId, {
                 syncStatus: 'synced',
+                syncOrderWritePending: false,
                 syncLastSuccess: Date.now(),
                 lastModifiedLocally: Date.now()
               });
             }
+            showResult('synced');
           } else if (resp && resp.status === 'sent_unverified') {
             updateSpecificHistoryItem(finalOrderId, {
               syncStatus: 'sent_unverified',
               syncLastAttempt: Date.now(),
               lastModifiedLocally: Date.now()
             });
+            showResult('unverified');
           } else {
-            console.error("POST update_order returned error response:", resp);
-            addToOfflineQueue(payload, resolvedWebhookUrl, finalOrderId);
-            updateSpecificHistoryItem(finalOrderId, {
-              syncStatus: 'failed',
-              syncLastAttempt: Date.now()
-            });
+            showResult(retryLater('failed'));
           }
         })
-        .catch(postErr => {
-          console.error("POST update_order failed, adding to offline queue:", postErr);
-          addToOfflineQueue(payload, resolvedWebhookUrl, finalOrderId);
-          updateSpecificHistoryItem(finalOrderId, {
-            syncStatus: 'failed',
-            syncLastAttempt: Date.now()
-          });
+        .catch(() => {
+          showResult(retryLater('failed'));
         });
       return;
       
@@ -1048,71 +1041,31 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
     showToastMessage(appLanguage === 'ms' ? 'Auto-isi terpakai!' : 'Auto-fill applied!');
   };
 
-  if (saved) {
+  if (submitStatus) {
+    const ms = appLanguage === 'ms';
+    const statusText = {
+      pending: [ms ? 'Sedang dihantar…' : 'Sending…', ms ? 'Tempahan disimpan pada peranti. Menunggu pengesahan Google Sheet.' : 'Order saved on this device. Waiting for Google Sheets to confirm.'],
+      synced: [ms ? 'Berjaya Dihantar!' : 'Successfully Submitted!', ms ? 'Google Sheet sudah mengesahkan tempahan ini.' : 'Google Sheets confirmed this order.'],
+      local: [ms ? 'Disimpan pada Peranti' : 'Saved on This Device', ms ? 'Google Sheet belum disambungkan. Semak Tetapan Database di Sejarah.' : 'Google Sheets is not connected. Check Database Settings in History.'],
+      queued: [ms ? 'Disimpan untuk Dihantar' : 'Queued to Sync', ms ? 'Tiada internet. Tempahan belum dihantar ke Google Sheet.' : 'You’re offline. The order has not been sent to Google Sheets yet.'],
+      unverified: [ms ? 'Belum Disahkan' : 'Not Confirmed', ms ? 'Google Sheet belum mengesahkan tempahan ini. Semak Sejarah sebelum cuba lagi.' : 'Google Sheets hasn’t confirmed this order. Check History before trying again.'],
+      failed: [ms ? 'Gagal Dihantar' : 'Could Not Send', ms ? 'Tempahan disimpan pada peranti. Cuba sync semula di Sejarah.' : 'The order is saved on this device. Retry sync in History.'],
+    }[submitStatus];
+    const Icon = submitStatus === 'synced' ? Check : submitStatus === 'pending' ? RefreshCcw : submitStatus === 'failed' ? AlertCircle : ClockIcon;
     return (
-      <div className="flex flex-col p-6 space-y-6 text-center pb-[calc(env(safe-area-inset-bottom)+4rem)] min-h-[55vh] justify-center items-center">
-        <motion.div
-          initial={{ scale: 0, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ type: "spring", stiffness: 350, damping: 22 }}
-          className="relative flex items-center justify-center mb-2"
-        >
-          {/* Subtle glow backdrop */}
-          <motion.div
-            animate={{ scale: [1, 1.2, 1], opacity: [0.3, 0.6, 0.3] }}
-            transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
-            className="absolute w-24 h-24 sm:w-28 sm:h-28 bg-emerald-500/20 rounded-full blur-xl pointer-events-none"
-          />
-
-          <div className="w-20 h-20 sm:w-24 sm:h-24 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-2 border-emerald-500/30 rounded-3xl flex items-center justify-center shadow-lg shadow-emerald-500/15 relative z-10 backdrop-blur-sm">
-            <svg
-              className="w-10 h-10 sm:w-12 sm:h-12 stroke-emerald-600 dark:stroke-emerald-400"
-              viewBox="0 0 24 24"
-              fill="none"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <motion.path
-                d="M5 13l4 4L19 7"
-                initial={{ pathLength: 0 }}
-                animate={{ pathLength: 1 }}
-                transition={{ duration: 0.45, delay: 0.15, ease: "easeOut" }}
-              />
-            </svg>
-          </div>
-        </motion.div>
-
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, delay: 0.2 }}
-          className="space-y-2 max-w-xs mx-auto"
-        >
-          <h2 className="text-2xl sm:text-3xl font-black text-text tracking-tighter">
-            {appLanguage === 'ms' ? 'Berjaya Dihantar!' : 'Successfully Submitted!'}
-          </h2>
-          <p className="text-xs sm:text-sm font-medium text-subtext leading-relaxed">
-            {appLanguage === 'ms'
-              ? 'Maklumat telah disimpan ke Google Sheet & borang telah dipadam secara automatik.'
-              : 'Details saved to Google Sheet & form fields cleared automatically.'}
-          </p>
-        </motion.div>
-
-        {/* Redirect progress bar */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.3 }}
-          className="w-48 h-1.5 bg-gray-100 dark:bg-zinc-800 rounded-full overflow-hidden mt-2"
-        >
-          <motion.div
-            initial={{ width: "0%" }}
-            animate={{ width: "100%" }}
-            transition={{ duration: 1.4, ease: "easeInOut" }}
-            className="h-full bg-emerald-500 rounded-full"
-          />
-        </motion.div>
+      <div className="flex min-h-[48vh] flex-col items-center justify-center gap-4 p-6 text-center">
+        <div role="status" aria-live="polite" className="flex max-w-xs flex-col items-center gap-3">
+          <Icon className={cn('size-11', submitStatus === 'synced' ? 'text-emerald-600' : submitStatus === 'pending' ? 'animate-spin text-primary' : 'text-amber-600')} />
+          <h2 className="text-2xl font-black text-text">{statusText[0]}</h2>
+          <p className="text-sm text-subtext">{statusText[1]}</p>
+        </div>
+        <button type="button" onClick={() => {
+          changeTab('history');
+          setHistoryDeliveryFilter('all');
+          setHistoryPendingTimeFilter('all');
+        }} className="min-h-11 rounded-xl bg-primary px-5 text-sm font-bold text-white">
+          {ms ? 'Buka Tempahan' : 'Open Orders'}
+        </button>
       </div>
     );
   }

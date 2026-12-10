@@ -102,6 +102,42 @@ export function ResumeFormFieldsView() {
         </section>
       )}
 
+      <section>
+        <label htmlFor="resume-template" className="block text-xs font-black uppercase tracking-widest mb-1.5 text-gray-400">
+          {appLanguage === 'ms' ? 'Template Resume' : 'Résumé Template'}
+        </label>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={appLanguage === 'ms' ? 'Pilihan template' : 'Template shortcuts'}>
+          {templateOptions.map((option) => {
+            const selected = state.template.trim().toUpperCase() === option;
+            return (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => setState(prev => ({ ...prev, template: option }))}
+                className="inline-flex min-h-11 items-center rounded-lg focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <span className={cn(
+                  'inline-flex h-8 min-w-12 items-center justify-center rounded-lg px-3 text-xs font-bold transition-colors',
+                  selected ? 'bg-primary text-white' : 'bg-surface text-text'
+                )}>
+                  {option === 'L1' ? option : option === 'ASAL' ? 'Asal' : 'Custom'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <input
+          id="resume-template"
+          type="text"
+          value={state.template}
+          onChange={(e) => setState(prev => ({ ...prev, template: e.target.value.toUpperCase() }))}
+          onBlur={() => setState(prev => ({ ...prev, template: prev.template.trim().toUpperCase() }))}
+          className="w-full bg-surface border-2 border-transparent rounded-xl min-h-11 px-3 focus:outline-none focus:border-primary font-bold text-text transition-colors select-text text-base"
+          placeholder={appLanguage === 'ms' ? 'Template lain? Taip di sini' : 'Type another template'}
+        />
+      </section>
+
       {!state.isEditMode && (
         <section>
           <h2 className="text-xs font-black uppercase tracking-widest mb-1.5 text-gray-400">{appLanguage === 'ms' ? 'Add-ons (Pilihan)' : 'Add-ons (Optional)'}</h2>
@@ -220,41 +256,6 @@ export function ResumeFormFieldsView() {
         </section>
       )}
 
-      <section>
-        <label htmlFor="resume-template" className="block text-xs font-black uppercase tracking-widest mb-1.5 text-gray-400">
-          {appLanguage === 'ms' ? 'Template Resume' : 'Résumé Template'}
-        </label>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label={appLanguage === 'ms' ? 'Pilihan template' : 'Template shortcuts'}>
-          {templateOptions.map((option) => {
-            const selected = state.template.trim().toUpperCase() === option;
-            return (
-              <button
-                key={option}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => setState(prev => ({ ...prev, template: option }))}
-                className="inline-flex min-h-11 items-center rounded-lg focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                <span className={cn(
-                  'inline-flex h-8 min-w-12 items-center justify-center rounded-lg px-3 text-xs font-bold transition-colors',
-                  selected ? 'bg-primary text-white' : 'bg-surface text-text'
-                )}>
-                  {option === 'L1' ? option : option === 'ASAL' ? 'Asal' : 'Custom'}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        <input
-          id="resume-template"
-          type="text"
-          value={state.template}
-          onChange={(e) => setState(prev => ({ ...prev, template: e.target.value.toUpperCase() }))}
-          onBlur={() => setState(prev => ({ ...prev, template: prev.template.trim().toUpperCase() }))}
-          className="w-full bg-surface border-2 border-transparent rounded-xl min-h-11 px-3 focus:outline-none focus:border-primary font-bold text-text transition-colors select-text text-base"
-          placeholder={appLanguage === 'ms' ? 'Template lain? Taip di sini' : 'Type another template'}
-        />
-      </section>
     </div>
   );
 }

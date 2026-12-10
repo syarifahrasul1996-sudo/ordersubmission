@@ -62,7 +62,7 @@ interface AppContextType {
   queueSize: number;
   lastSyncTime: number | null;
   syncOfflineQueue: () => Promise<void>;
-  addToOfflineQueue: (payload: any, webhookUrl: string, orderId?: string) => void;
+  addToOfflineQueue: (payload: any, webhookUrl: string, orderId?: string) => boolean;
   deletedOrderIds: string[];
   historyDeliveryFilter: 'all' | 'delivered' | 'pending';
   setHistoryDeliveryFilter: (val: 'all' | 'delivered' | 'pending') => void;
@@ -1238,8 +1238,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       });
       localStorage.setItem('db_offline_sync_queue', JSON.stringify(queue));
       updateQueueSize();
+      return true;
     } catch (e) {
       console.warn('Failed to add to offline queue', e);
+      return false;
     }
   };
 
@@ -1373,6 +1375,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                         historyId: finalId,
                         ...(mergedPrev.length > 0 ? { previousOrderIds: mergedPrev } : {}),
                         syncStatus: 'synced' as const,
+                        syncOrderWritePending: item.payload?.action === 'update_order' ? false : h.state.syncOrderWritePending,
                         syncLastSuccess: syncedAt,
                         lastModifiedLocally: syncedAt,
                         syncFailCount: 0,

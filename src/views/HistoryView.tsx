@@ -20,6 +20,7 @@ import {
   deleteSavedOrderFromCloud,
   extractSpreadsheetId as extractSheetIdUtil,
   getSpreadsheetUrl,
+  DEFAULT_SCRIPT_URL,
   syncSheetConfigsToServer,
   fetchSheetConfigsFromServer,
   mergeRemoteSheetConfigs,
@@ -1178,7 +1179,32 @@ export function HistoryView() {
     let unavailable = 0;
     const isHandle = q.startsWith('@');
     const remoteQuery = isHandle ? q.replace(/^@+/, '').trim() : q;
-    await Promise.all(Array.from(activeConfigs, async ([spreadsheetId, endpoints]) => {
+    const archiveLookup = getScriptSecret() ? (async () => {
+      try {
+        const result = await postToGoogleScript<{
+          status: string; orders?: any[]; failedYears?: string[];
+        }>(DEFAULT_SCRIPT_URL, {
+          action: 'search_archived_orders',
+          query: remoteQuery,
+          configuredSheetIds: Array.from(activeConfigs.keys()),
+        });
+        if (requestId !== searchRequest.current) return;
+        if (result.status !== 'success' || !Array.isArray(result.orders)) {
+          unavailable++;
+          return;
+        }
+        unavailable += result.failedYears?.length || 0;
+        const blocked = new Set(deletedOrderIdsRef.current.map(id => String(id || '').trim().toLowerCase()));
+        for (const row of result.orders) {
+          if (!['2024', '2025'].includes(row.archiveYear) || !/^[\w-]{20,}$/.test(String(row.spreadsheetId || ''))) continue;
+          if (isHandle && !matchesPhoneSearch(row.phone, q)) continue;
+          const generatedId = row.orderId || ('SYNC-' + [row.name, row.phone, row.due].join('-')).replace(/[^a-zA-Z0-9-]/g, '');
+          if (blocked.has(String(generatedId).toLowerCase())) continue;
+          allMatches.push({ ...row, generatedId, archiveReadOnly: true, sheetName: row.sheetName || row.archiveYear });
+        }
+      } catch { unavailable++; }
+    })() : Promise.resolve();
+    await Promise.all([archiveLookup, ...Array.from(activeConfigs, async ([spreadsheetId, endpoints]) => {
       for (const [scriptUrl, year] of endpoints) {
         if (requestId !== searchRequest.current) return;
         try {
@@ -1199,7 +1225,7 @@ export function HistoryView() {
         } catch { /* Try the configured endpoint fallback for this Sheet. */ }
       }
       unavailable++;
-    }));
+    })]);
     if (requestId !== searchRequest.current) return;
 
     // A copied row can be found in more than one annual workbook. Collapse
@@ -1219,7 +1245,11 @@ export function HistoryView() {
         String(other.due || '').trim() === String(row.due || '').trim()
       ) : -1;
       if (duplicate < 0) unique.push(row);
-      else if (row.spreadsheetId === preferredSheet.get(id)) unique[duplicate] = row;
+      else if (
+        (unique[duplicate].archiveReadOnly && !row.archiveReadOnly) ||
+        (Boolean(unique[duplicate].archiveReadOnly) === Boolean(row.archiveReadOnly) &&
+          row.spreadsheetId === preferredSheet.get(id))
+      ) unique[duplicate] = row;
     }
     setRemoteResults(unique);
     setRemoteResultQuery(q);
@@ -1258,6 +1288,7 @@ export function HistoryView() {
   }) : localizedHistoryItems;
 
   const handleLoadRemoteOrder = (orderData: any) => {
+    if (orderData.archiveReadOnly) return;
     const generatedOrderId =
       orderData.orderId ||
       `SYNC-${orderData.name || 'UNKNOWN'}-${orderData.phone || ''}-${orderData.due || ''}`
@@ -2032,6 +2063,7 @@ export function HistoryView() {
                           <div className="w-full pt-2 mt-1.5 border-t border-dashed border-gray-100/80 flex items-start justify-between bg-gray-50/50 -mx-3 -mb-3 px-3 py-2 rounded-b-xl">
                             <div className="text-[9.5px] flex items-center">
                               {item.state.syncStatus === 'saved_locally' && <span className="text-gray-500 font-medium">Saved locally</span>}
+                              {item.state.syncStatus === 'queued' && <span className="font-semibold text-amber-700">{appLanguage === 'ms' ? 'Menunggu sync' : 'Queued to sync'}</span>}
                               {item.state.syncStatus === 'syncing' && <span className="text-blue-500 font-semibold animate-pulse flex items-center"><RefreshCcw className="w-2.5 h-2.5 mr-1 animate-spin" /> Syncing…</span>}
                               {item.state.syncStatus === 'sent_unverified' && (
   <span className="text-amber-600 font-semibold flex items-center">
@@ -2043,7 +2075,18 @@ export function HistoryView() {
                                 <button 
                                   type="button"
                                   className="text-red-600 font-bold hover:underline flex items-center active:scale-95 transition-transform"
-                                  onClick={(e) => handleDeliveredToggle(e, item, isDelivered, true)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const queuedIds = getPendingOfflineQueueOrderIds();
+                                    const ids = [item.id, item.state?.orderId, item.state?.historyId, ...(item.state?.previousOrderIds || [])];
+                                    if (ids.some(id => queuedIds.has(String(id || '').trim()))) {
+                                      void syncOfflineQueue();
+                                    } else if (item.state?.syncOrderWritePending) {
+                                      loadOrder(item);
+                                    } else {
+                                      handleDeliveredToggle(e, item, isDelivered, true);
+                                    }
+                                  }}
                                 >
                                   <AlertCircle className="w-2.5 h-2.5 mr-1" /> Sync failed — tap to retry
                                 </button>
@@ -2463,12 +2506,12 @@ export function HistoryView() {
               return (
                 <div
                   key={orderId + '-' + idx}
-                  onClick={() => handleLoadRemoteOrder(item)}
+                  onClick={item.archiveReadOnly ? undefined : () => handleLoadRemoteOrder(item)}
                   className={`bg-surface border relative overflow-hidden ${
                     isDelivered
                       ? 'border-blue-100 bg-blue-50/5 hover:border-blue-200'
                       : 'border-gray-200/60 hover:border-gray-300 shadow-sm'
-                  } rounded-xl p-2.5 flex flex-col space-y-1 hover:bg-gray-50/65 cursor-pointer active:scale-[0.995] transition-all duration-200`}
+                  } rounded-xl p-2.5 flex flex-col space-y-1 transition-all duration-200 ${item.archiveReadOnly ? '' : 'hover:bg-gray-50/65 cursor-pointer active:scale-[0.995]'}`}
                 >
                   {/* Left Accent Bar */}
                   <div className={`absolute left-0 top-0 bottom-0 w-1 rounded-r ${getOrderCardAccent(item.jenis, item.addon)}`} />
@@ -2508,6 +2551,7 @@ export function HistoryView() {
                           {item.name ? ` - ${formatCustomerName(item.name)}` : ''}
                         </p>
                       </div>
+                      {!item.archiveReadOnly && (
                       <div onClick={e => e.stopPropagation()} title={deleteTitle} className="shrink-0">
                         <button
                           type="button"
@@ -2544,6 +2588,7 @@ export function HistoryView() {
                           <Trash2 className="h-4 w-4" />
                         </button>
                       </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-xs mt-1 leading-normal">
@@ -2617,6 +2662,13 @@ export function HistoryView() {
                     </div>
 
                     <div className="w-full pt-1.5 mt-1 border-t border-gray-100/65 flex items-center justify-between">
+                      {item.archiveReadOnly ? (
+                        <a className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs font-semibold text-primary"
+                          href={getSpreadsheetUrl(item.spreadsheetId)} target="_blank" rel="noopener noreferrer">
+                          <ExternalLink className="size-3" />
+                          {appLanguage === 'ms' ? 'Buka Order List Arkib' : 'Open Archive Order List'}
+                        </a>
+                      ) : (
                       <button
                         type="button"
                         onClick={(e) => handleRemoteDeliveredToggle(e, idx, item)}
@@ -2639,6 +2691,7 @@ export function HistoryView() {
                           ? 'Delivered'
                           : 'Not Delivered'}
                       </button>
+                      )}
                     </div>
 
                     {item.syncStatus && (

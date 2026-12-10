@@ -27,8 +27,7 @@ function timingSafeEquals(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-async function claim(db: Firestore, id: string, kind: string, dueTimestamp: number): Promise<boolean> {
-  const ref = db.collection("notificationDispatchLocks").doc(hashId(id + ":" + kind + ":" + dueTimestamp));
+async function claim(db: Firestore, ref: DocumentReference, id: string, kind: string): Promise<boolean> {
   const now = Date.now();
   return db.runTransaction(async tx => {
     const snap = await tx.get(ref);
@@ -40,8 +39,10 @@ async function claim(db: Firestore, id: string, kind: string, dueTimestamp: numb
 }
 
 async function dispatchOne(db: Firestore, ref: DocumentReference, order: Reminder, kind: "due_soon" | "due_now" | "three_hour_check", title: string, body: string, flag: string) {
-  if (!(await claim(db, order.id, kind, order.dueTimestamp))) return false;
+  const lock = db.collection("notificationDispatchLocks").doc(hashId(order.id + ":" + kind + ":" + order.dueTimestamp));
+  if (!(await claim(db, lock, order.id, kind))) return false;
   const alertId = "order_" + kind + "_" + order.id;
+  let delivered = false;
   try {
     const result = await sendWebPushToAll({
       title,
@@ -52,12 +53,13 @@ async function dispatchOne(db: Firestore, ref: DocumentReference, order: Reminde
       alertId,
     });
     if (result.sentCount < 1) {
-      await db.collection("notificationDispatchLocks").doc(hashId(order.id + ":" + kind + ":" + order.dueTimestamp)).delete().catch(() => {});
+      await lock.delete().catch(() => {});
       return false;
     }
+    delivered = true;
     const now = Date.now();
+    await lock.set({ reminderId: order.id, kind, sentAt: now, updatedAt: now });
     await ref.update({ [flag]: true, updatedAt: now });
-    await db.collection("notificationDispatchLocks").doc(hashId(order.id + ":" + kind)).set({ reminderId: order.id, kind, sentAt: now, updatedAt: now });
     await saveAlert({
       id: alertId,
       type: "order_alert",
@@ -68,7 +70,7 @@ async function dispatchOne(db: Firestore, ref: DocumentReference, order: Reminde
     });
     return true;
   } catch (error) {
-    await db.collection("notificationDispatchLocks").doc(hashId(order.id + ":" + kind)).delete().catch(() => {});
+    if (!delivered) await lock.delete().catch(() => {});
     throw error;
   }
 }
@@ -86,12 +88,16 @@ export default async function handler(req: IncomingMessage & { headers: any }, r
   try {
     const db = getDb();
     const now = Date.now();
-    const snapshot = await db.collection("orderReminders").where("isDeleted", "==", false).get();
+    const threeHours = 3 * 60 * 60 * 1000;
+    const snapshot = await db.collection("orderReminders")
+      .where("dueTimestamp", ">=", now - threeHours)
+      .where("dueTimestamp", "<=", now + threeHours)
+      .get();
     const orders = snapshot.docs.map(doc => ({ ref: doc.ref, order: { id: doc.id, ...doc.data() } as Reminder }));
     let sent = 0;
 
     for (const { ref, order } of orders) {
-      if (order.isDelivered || !Number(order.dueTimestamp)) continue;
+      if (order.isDeleted || order.isDelivered || !Number(order.dueTimestamp)) continue;
       const delta = Number(order.dueTimestamp) - now;
       const lang = order.language === "en" ? "en" : "ms";
       const name = order.customerName || "Pelanggan";
