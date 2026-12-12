@@ -1,4 +1,5 @@
 import { getLetterQuote, getResumeQuote, hasResumeBudgetMarker, RESUME_BUDGET_LABEL, resumeTier, withResumeBudgetMarker } from '../utils/resumePricing';
+import { SUMBER_OPTIONS, normalizeSumber, parseSumberFromText } from '../utils/sumber';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { RefreshCcw, Save, Check, ExternalLink, LogOut, AlertCircle, ChevronDown, History, Trash2, Clock as ClockIcon } from 'lucide-react';
@@ -161,6 +162,7 @@ export function CustomerInfoView() {
       initAddOn: withResumeBudgetMarker(isBrandNewOrder ? initAddOn : (state.customerAddOn || initAddOn), false),
       initAddOnDropdown,
       initInfo: isBrandNewOrder ? '' : (state.customerInfo || ''),
+      initSumber: isBrandNewOrder ? '' : normalizeSumber(state.customerSumber),
       initLink: isBrandNewOrder ? '' : (state.googleSheetLink || state.orderLink || ''),
       initOrderId: initOrderIdResolved,
       initPrice: (isBrandNewOrder || (state.price === undefined && !state.customerName && !state.customerPhone))
@@ -179,6 +181,7 @@ export function CustomerInfoView() {
   const [bahasa, setBahasa] = useState('');
   const [addOn, setAddOn] = useState('');
   const [jenis, setJenis] = useState('');
+  const [sumber, setSumber] = useState('');
   const [due, setDue] = useState('');
   const [dueTimestamp, setDueTimestamp] = useState(0);
   const [dueManual, setDueManual] = useState(false);
@@ -251,6 +254,7 @@ export function CustomerInfoView() {
     setBahasa('');
     setAddOn('');
     setJenis('');
+    setSumber('');
     setDue('');
     setDueTimestamp(0);
     setDueManual(false);
@@ -318,6 +322,7 @@ export function CustomerInfoView() {
     setBahasa(initVals.initBahasa);
     setAddOn(initVals.initAddOn);
     setJenis(initVals.initJenis);
+    setSumber(initVals.initSumber);
     setDue(initVals.initDue);
     setDueTimestamp(initVals.initDueTimestamp);
     setDueManual(initVals.initDueManual);
@@ -386,6 +391,7 @@ export function CustomerInfoView() {
       }
       if (data.dueTimestamp !== undefined) setDueTimestamp(data.dueTimestamp);
       if (data.orderId !== undefined) setOrderId(data.orderId);
+      if (data.sumber !== undefined) setSumber(data.sumber);
       if (data.price !== undefined) setPrice(data.price);
       
       showToastMessage(appLanguage === 'ms' ? 'Kemajuan borang telah dipulihkan!' : 'Form progress restored!');
@@ -419,6 +425,7 @@ export function CustomerInfoView() {
       customerBahasa: bahasa,
       customerAddOn: addOn,
       customerJenis: jenis,
+      customerSumber: sumber,
       customerDue: due,
       customerDueManual: dueManual,
       dueTimestamp,
@@ -467,13 +474,14 @@ export function CustomerInfoView() {
           dueTimestamp,
           orderId,
           price,
+          sumber,
           savedAt: Date.now()
         };
         safeSetLocalStorageJSON('customer_form_progress', data);
       }, 1000); // 1s debounce to align updates nicely
       return () => clearTimeout(timer);
     }
-  }, [name, phone, info, link, order, template, bahasa, addOn, jenis, due, dueManual, dueTimestamp, orderId, price, isActive, showResumeBanner, saved, state.historyId]);
+  }, [name, phone, info, link, order, template, bahasa, addOn, jenis, due, dueManual, dueTimestamp, orderId, price, sumber, isActive, showResumeBanner, saved, state.historyId]);
 
   const applySuggestedDue = (urgency: string, orderType = order) => {
     const suggested = getSuggestedOrderDue(state, orderType, urgency, dueStartRef.current);
@@ -776,6 +784,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
       customerBahasa: bahasa,
       customerAddOn: finalAddOn,
       customerJenis: finalJenis,
+      customerSumber: sumber,
       customerDue: due,
       customerDueManual: dueManual,
       dueTimestamp: parsedTimestamp,
@@ -797,7 +806,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
     setSubmitStatus(null);
 
     try {
-      // Columns: Checkbox, Nama, Phone Number, Order, Template, Bahasa, Add On, Jenis, Due, Link, Order ID
+      // Columns: Checkbox, Nama, Phone Number, Order, Template, Bahasa, Add On, Jenis, Due, Link, Order ID, Bayaran, Sumber
       const orderRow = [
         Boolean(savedOrder?.state?.isDelivered ?? state.isDelivered),
         finalFormattedName,
@@ -812,6 +821,8 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
         finalOrderId || "",
         price ? price.toString() : ""
       ].map(v => v == null ? "" : v);
+      // Column M (Sumber) is sent only when filled in, so editing an order never blanks a source already in the sheet.
+      if (sumber) orderRow.push(sumber);
       
       const monthNamesEn = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
       const monthNamesMs = ["Januari", "Februari", "Mac", "April", "Mei", "Jun", "Julai", "Ogos", "September", "Oktober", "November", "Disember"];
@@ -1039,6 +1050,10 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
         newBahasa = 'English';
       }
     }
+
+    // 4. Extract Sumber (where the customer heard about us)
+    const pastedSumber = parseSumberFromText(info);
+    if (pastedSumber) setSumber(pastedSumber);
 
     setName(newName);
     setOrder(newOrder);
@@ -1389,6 +1404,25 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
               <option value="English">English</option>
               <option value="2 bahasa">2 bahasa</option>
               <option value=""></option>
+            </select>
+            <div className="absolute top-0 right-4 h-full flex items-center pointer-events-none">
+              <svg className="w-4 h-4 text-subtext" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="order-sumber" className="text-xs font-black text-gray-400 ml-1 uppercase tracking-widest">Sumber</label>
+          <div className="relative">
+            <select
+              id="order-sumber"
+              value={sumber}
+              onChange={(e) => setSumber(e.target.value)}
+              className="w-full h-[46px] bg-surface text-text rounded-xl px-4 font-bold border border-gray-100/50 outline-none focus:border-primary/50 focus:ring-2 ring-primary/10 transition-all appearance-none text-sm"
+            >
+              <option value="">{appLanguage === 'ms' ? 'Tidak pasti' : 'Not sure'}</option>
+              {SUMBER_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+              {sumber && !(SUMBER_OPTIONS as readonly string[]).includes(sumber) && <option value={sumber}>{sumber}</option>}
             </select>
             <div className="absolute top-0 right-4 h-full flex items-center pointer-events-none">
               <svg className="w-4 h-4 text-subtext" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>

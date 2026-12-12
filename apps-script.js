@@ -431,6 +431,10 @@ function doPost(e) {
           if (rowData.length === 11) {
             rowData.push(foundSheet.getRange(foundRow, 12).getValue());
           }
+          if (rowData.length === 12) {
+            // Keep the Sumber value (column M) when an order moves to another month's tab.
+            rowData.push(foundSheet.getRange(foundRow, 13).getValue());
+          }
           targetSheet.appendRow(rowData);
           var newRow = targetSheet.getLastRow();
           applyRowTemplate(targetSheet, newRow);
@@ -743,7 +747,8 @@ function ensureSheetSetup(sheet) {
     "Due",
     "Link",
     "Order ID",
-    "Bayaran"
+    "Bayaran",
+    "Sumber"
   ];
 
   if (sheet.getLastRow() < 1) {
@@ -754,6 +759,9 @@ function ensureSheetSetup(sheet) {
 
     if (isHeaderMissing) {
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    } else if (String(existingHeaders[12] || "").trim() === "") {
+      // Older tabs stop at Bayaran: add only the Sumber heading in column M.
+      sheet.getRange(1, 13).setValue("Sumber");
     }
   }
 

@@ -24,6 +24,7 @@ export interface AppState {
   customerTemplate?: string;
   customerBahasa?: string;
   customerAddOn?: string;
+  customerSumber?: string;
   customerJenis?: string;
   customerDue?: string;
   customerDueManual?: boolean;
