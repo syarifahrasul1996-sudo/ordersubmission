@@ -1,5 +1,6 @@
 import { RESUME_BUDGET_HOURS, resumeTier } from './resumePricing';
 import type { AppState } from '../types';
+import { getClockStartMYT } from './businessHours';
 
 export function generateOrderId(now = new Date()): string {
   const pad = (value: number) => String(value).padStart(2, '0');
@@ -15,9 +16,11 @@ export function getSuggestedOrderDue(state: AppState, order: string, urgency: st
   const hours = newResume && resumeTier(urgency) === 'bajet' ? RESUME_BUDGET_HOURS : superUrgent ? (newResume ? 2 : 1) :
     urgency === 'Urgent' ? 24 : urgency === 'Semi Urgent' ? 48 : 72;
   const addonHours = superUrgent && newResume ? (state.addons?.length || 0) : 0;
-  const timestamp = Math.floor((start + (hours + (state.extraHours || 0) + addonHours) * 3600000) / 60000) * 60000;
+  // Payment outside 9 AM to 9 PM starts the clock at the next 9 AM.
+  const clockStart = getClockStartMYT(start);
+  const timestamp = Math.floor((clockStart + (hours + (state.extraHours || 0) + addonHours) * 3600000) / 60000) * 60000;
   const date = new Date(timestamp);
   const dateText = date.toLocaleDateString('en-GB');
   const timeText = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-  return { text: `${dateText} at ${timeText}`, timestamp };
+  return { text: `${dateText} at ${timeText}`, timestamp, clockShifted: clockStart !== start };
 }

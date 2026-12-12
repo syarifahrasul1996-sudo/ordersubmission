@@ -1,4 +1,4 @@
-import { getResumeQuote, hasResumeBudgetMarker, RESUME_BUDGET_LABEL, resumeTier, withResumeBudgetMarker } from '../utils/resumePricing';
+import { getLetterQuote, getResumeQuote, hasResumeBudgetMarker, RESUME_BUDGET_LABEL, resumeTier, withResumeBudgetMarker } from '../utils/resumePricing';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { RefreshCcw, Save, Check, ExternalLink, LogOut, AlertCircle, ChevronDown, History, Trash2, Clock as ClockIcon } from 'lucide-react';
@@ -155,6 +155,7 @@ export function CustomerInfoView() {
       initJenis,
       initDue: isBrandNewOrder ? initDue : (state.customerDue ? String(state.customerDue) : initDue), 
       initDueTimestamp: state.dueTimestamp || suggestedDue?.timestamp || 0,
+      initDueClockShifted: !state.customerDue && !state.dueTimestamp && Boolean(suggestedDue?.clockShifted),
       initDueManual: state.customerDueManual ?? Boolean(state.customerDue || state.isDueInvalid),
       initTemplate: isBrandNewOrder ? initTemplate : (state.customerTemplate || initTemplate), 
       initAddOn: withResumeBudgetMarker(isBrandNewOrder ? initAddOn : (state.customerAddOn || initAddOn), false),
@@ -185,6 +186,9 @@ export function CustomerInfoView() {
   const [orderId, setOrderId] = useState('');
   const [price, setPrice] = useState('');
   const suggestedResumePrice = order === 'Resume' ? getResumeQuote(jenis, bahasa === '2 bahasa', addOn.split(','), template) : undefined;
+  // One-page price for an official letter; shown as a hint only because the page count is not known here.
+  const suggestedLetterPrice = order === 'Surat' ? getLetterQuote(jenis, bahasa === '2 bahasa') : undefined;
+  const [dueClockShifted, setDueClockShifted] = useState(false);
   const [isAddOnOpen, setIsAddOnOpen] = useState(false);
   const addOnRef = useRef<HTMLDivElement>(null);
 
@@ -317,6 +321,7 @@ export function CustomerInfoView() {
     setDue(initVals.initDue);
     setDueTimestamp(initVals.initDueTimestamp);
     setDueManual(initVals.initDueManual);
+    setDueClockShifted(initVals.initDueClockShifted);
     dueStartRef.current = state.timestamp || Date.now();
     setOrderId(initVals.initOrderId);
     setPrice(initVals.initPrice);
@@ -474,6 +479,7 @@ export function CustomerInfoView() {
     const suggested = getSuggestedOrderDue(state, orderType, urgency, dueStartRef.current);
     setDue(suggested.text);
     setDueTimestamp(suggested.timestamp);
+    setDueClockShifted(suggested.clockShifted);
   };
 
   const activeOrderId = String(orderId || state.orderId || '').trim();
@@ -1331,6 +1337,11 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
                 : "border-gray-100/50 focus:border-primary/50 focus:ring-2 ring-primary/10"
             )}
           />
+          {suggestedLetterPrice !== undefined && Number(price) !== suggestedLetterPrice && (
+            <button type="button" onClick={() => setPrice(String(suggestedLetterPrice))} className="min-h-11 px-2 text-sm font-semibold text-primary underline">
+              {appLanguage === 'ms' ? 'Surat rasmi, 1 muka surat' : 'Official letter, 1 page'}: RM{suggestedLetterPrice}
+            </button>
+          )}
           {suggestedResumePrice !== undefined && Number(price) !== suggestedResumePrice && (
             <button type="button" onClick={() => setPrice(String(suggestedResumePrice))} className="min-h-11 px-2 text-sm font-semibold text-primary underline">
               {appLanguage === 'ms' ? 'Guna harga pakej' : 'Use package price'}: RM{suggestedResumePrice}
@@ -1529,6 +1540,7 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
               onChange={(e) => {
                 setDue(e.target.value);
                 setDueManual(Boolean(e.target.value.trim()));
+                setDueClockShifted(false);
               }}
               placeholder={appLanguage === 'ms' ? 'HH/BB/TTTT (Contoh: 25/12/2024)' : 'DD/MM/YYYY (Example: 25/12/2024)'}
               className={cn(
@@ -1541,6 +1553,13 @@ if (candidateOldIds.some(cid => cid !== finalOrderId)) {
                 <AlertCircle className="w-3.5 h-3.5 mr-1" />
                 {appLanguage === 'ms' ? 'Format Tarikh Tidak Sah / Kosong dari Sheets' : 'Invalid Date Format / Empty from Sheets'}
               </div>
+            )}
+            {dueClockShifted && !dueManual && (
+              <p className="mt-1.5 ml-1 text-xs font-semibold text-subtext">
+                {appLanguage === 'ms'
+                  ? 'Di luar waktu operasi (9 pagi hingga 9 malam), jadi masa dikira dari 9 pagi.'
+                  : 'Outside working hours (9 AM to 9 PM), so the time counts from 9 AM.'}
+              </p>
             )}
           </div>
         </div>
