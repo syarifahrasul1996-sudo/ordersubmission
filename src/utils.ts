@@ -1,6 +1,7 @@
 import { RESUME_BUDGET_HOURS, RESUME_BUDGET_LABEL, resumeTier } from './utils/resumePricing';
 import type { OrderHistoryItem } from './types';
 import { safeGetLocalStorage } from './utils/storage';
+import { getClockStartMYT } from './utils/businessHours';
 
 export function calculateDeadline(state: any, appLanguage: string) {
   const now = state.timestamp ? new Date(state.timestamp) : new Date();
@@ -9,7 +10,8 @@ export function calculateDeadline(state: any, appLanguage: string) {
   const budget = state.mainType === 'Resume' && !state.isEditMode && resumeTier(state.urgency) === 'bajet';
   const total = (budget ? RESUME_BUDGET_HOURS : state.baseHours || 0) + (state.extraHours || 0) + addonHours;
   
-  const dl = new Date(now.getTime() + total * 3600000);
+  // Payment outside 9 AM to 9 PM starts the clock at the next 9 AM.
+  const dl = new Date(getClockStartMYT(now.getTime()) + total * 3600000);
   const timeStr = dl.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
   const daysMs = ['Ahad','Isnin','Selasa','Rabu','Khamis','Jumaat','Sabtu'];
   const daysEn = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
