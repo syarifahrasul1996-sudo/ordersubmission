@@ -22,7 +22,18 @@ jobs:
             echo "Missing repository secret CRON_SECRET"
             exit 1
           fi
-          curl --fail-with-body --silent --show-error \
+          # Retry a short outage (for example while Vercel is deploying) before failing.
+          status=$(curl --silent --show-error \
+            --retry 2 --retry-delay 10 \
+            --output response.json --write-out '%{http_code}' \
             --request GET \
             --header "Authorization: Bearer $CRON_SECRET" \
-            https://ordersubmission.vercel.app/api/cron/dispatch-reminders
+            https://ordersubmission.vercel.app/api/cron/dispatch-reminders) || status=000
+          cat response.json 2>/dev/null; echo
+          case "$status" in
+            200) exit 0 ;;
+            401) echo "::error::Vercel rejected the request. CRON_SECRET in GitHub (Settings > Secrets and variables > Actions) must match CRON_SECRET in Vercel (Project > Settings > Environment Variables), and Vercel needs a redeploy after a change." ;;
+            000) echo "::error::Could not reach ordersubmission.vercel.app." ;;
+            *)   echo "::error::Reminder dispatch returned HTTP $status. Check the Vercel function logs for /api/cron/dispatch-reminders." ;;
+          esac
+          exit 1

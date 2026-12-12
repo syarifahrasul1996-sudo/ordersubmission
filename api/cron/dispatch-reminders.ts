@@ -95,41 +95,51 @@ export default async function handler(req: IncomingMessage & { headers: any }, r
       .get();
     const orders = snapshot.docs.map(doc => ({ ref: doc.ref, order: { id: doc.id, ...doc.data() } as Reminder }));
     let sent = 0;
+    let failed = 0;
 
     for (const { ref, order } of orders) {
-      if (order.isDeleted || order.isDelivered || !Number(order.dueTimestamp)) continue;
-      const delta = Number(order.dueTimestamp) - now;
-      const lang = order.language === "en" ? "en" : "ms";
-      const name = order.customerName || "Pelanggan";
-      const type = order.mainType || "Pesanan";
-      const subtype = order.subType || "";
+      // One bad reminder (or a push error for one device) must not stop the rest
+      // of the run, so each reminder is handled on its own.
+      try {
+        if (order.isDeleted || order.isDelivered || !Number(order.dueTimestamp)) continue;
+        const delta = Number(order.dueTimestamp) - now;
+        const lang = order.language === "en" ? "en" : "ms";
+        const name = order.customerName || "Pelanggan";
+        const type = order.mainType || "Pesanan";
+        const subtype = order.subType || "";
 
-      if (!order.hasNotified20Min && delta > 0 && delta <= 20 * 60 * 1000) {
-        const title = lang === "en" ? "Order Due Soon!" : "Pesanan Bakal Selesai!";
-        const body = lang === "en"
-          ? "Order for " + name + " (" + type + " " + subtype + ") is due in less than 20 minutes!"
-          : "Pesanan untuk " + name + " (" + type + " " + subtype + ") berbaki kurang dari 20 minit!";
-        if (await dispatchOne(db, ref, order, "due_soon", title, body, "hasNotified20Min")) sent++;
-      }
+        if (!order.hasNotified20Min && delta > 0 && delta <= 20 * 60 * 1000) {
+          const title = lang === "en" ? "Order Due Soon!" : "Pesanan Bakal Selesai!";
+          const body = lang === "en"
+            ? "Order for " + name + " (" + type + " " + subtype + ") is due in less than 20 minutes!"
+            : "Pesanan untuk " + name + " (" + type + " " + subtype + ") berbaki kurang dari 20 minit!";
+          if (await dispatchOne(db, ref, order, "due_soon", title, body, "hasNotified20Min")) sent++;
+        }
 
-      if (!order.hasDueAlerted && delta <= 0 && delta >= -3 * 60 * 60 * 1000) {
-        const title = lang === "en" ? "Order Deadline Reached!" : "Tempahan Sudah Sampai Tempoh!";
-        const body = lang === "en"
-          ? "Order for " + name + " (" + type + " " + subtype + ") is due now!"
-          : "Tempahan untuk " + name + " (" + type + " " + subtype + ") sudah sampai tempoh sekarang!";
-        if (await dispatchOne(db, ref, order, "due_now", title, body, "hasDueAlerted")) sent++;
-      }
+        if (!order.hasDueAlerted && delta <= 0 && delta >= -3 * 60 * 60 * 1000) {
+          const title = lang === "en" ? "Order Deadline Reached!" : "Tempahan Sudah Sampai Tempoh!";
+          const body = lang === "en"
+            ? "Order for " + name + " (" + type + " " + subtype + ") is due now!"
+            : "Tempahan untuk " + name + " (" + type + " " + subtype + ") sudah sampai tempoh sekarang!";
+          if (await dispatchOne(db, ref, order, "due_now", title, body, "hasDueAlerted")) sent++;
+        }
 
-      if (!order.hasThreeHourAlerted && delta > 0 && delta <= 3 * 60 * 60 * 1000 && !String(order.googleSheetLink || "").trim()) {
-        const title = lang === "en" ? "Order Status" : "Status Tempahan";
-        const body = name + " (" + type + ") - Dah siap ke belum? Link masih belum dimasukkan.";
-        if (await dispatchOne(db, ref, order, "three_hour_check", title, body, "hasThreeHourAlerted")) sent++;
+        if (!order.hasThreeHourAlerted && delta > 0 && delta <= 3 * 60 * 60 * 1000 && !String(order.googleSheetLink || "").trim()) {
+          const title = lang === "en" ? "Order Status" : "Status Tempahan";
+          const body = name + " (" + type + ") - Dah siap ke belum? Link masih belum dimasukkan.";
+          if (await dispatchOne(db, ref, order, "three_hour_check", title, body, "hasThreeHourAlerted")) sent++;
+        }
+      } catch (error: any) {
+        failed++;
+        console.error("[Reminder Cron] Reminder " + order.id + " failed:", error?.message || error);
       }
     }
 
-    return sendJson(res, 200, { success: true, sent, checked: orders.length, serverTime: new Date().toISOString() });
+    // The repository and its Actions logs are public, so the response names the
+    // stage that failed but never includes error details. Those go to the Vercel logs.
+    return sendJson(res, 200, { success: true, sent, failed, checked: orders.length, serverTime: new Date().toISOString() });
   } catch (error: any) {
     console.error("[Reminder Cron] Dispatch failed:", error?.message || error);
-    return sendJson(res, 503, { success: false, error: "Reminder dispatch failed. Check Firebase and Web Push configuration." });
+    return sendJson(res, 503, { success: false, stage: "database", error: "Could not read reminders from Firestore. Check FIREBASE_SERVICE_ACCOUNT_JSON in Vercel and the Vercel function logs." });
   }
 }
